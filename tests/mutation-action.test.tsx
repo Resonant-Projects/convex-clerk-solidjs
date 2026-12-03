@@ -82,6 +82,39 @@ describe('createMutation & createAction runtime + typing', () => {
     dispose();
   });
 
+  test('converts synchronous client.mutation and client.action throws into rejected promises', async () => {
+    const { client } = createMockConvexClient({
+      mutationImpl: () => {
+        throw new Error('ConvexClient is disabled');
+      },
+      actionImpl: () => {
+        throw new Error('ConvexClient is disabled');
+      },
+    });
+
+    let runMutation!: ReturnType<typeof createMutation<CreateTodoMutation>>;
+    let runAction!: ReturnType<typeof createAction<FutureAction>>;
+
+    const dispose = createRoot(dispose => {
+      <ConvexProvider client={client}>
+        {(() => {
+          runMutation = createMutation(createTodoRef);
+          runAction = createAction(summarizeRef);
+          return null;
+        })()}
+      </ConvexProvider>;
+      return dispose;
+    });
+
+    const mutationPromise = runMutation({ text: 'test' });
+    const actionPromise = runAction({ prompt: 'test' });
+
+    await expect(mutationPromise).rejects.toThrow('ConvexClient is disabled');
+    await expect(actionPromise).rejects.toThrow('ConvexClient is disabled');
+
+    dispose();
+  });
+
   test('compile-time prevents omitting required arguments on mutations and actions', () => {
     const { client } = createMockConvexClient();
     createRoot(dispose => {

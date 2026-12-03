@@ -356,7 +356,7 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
     }
   });
 
-  test('a throwing useAuth fails closed and notifies onAuthError', () => {
+  test('a throwing useAuth fails closed, clears client auth, and notifies onAuthError', async () => {
     const { client, calls } = createMockConvexClient();
     const observed: unknown[] = [];
     const originalError = console.error;
@@ -369,7 +369,10 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
         },
         e => observed.push(e),
       );
-      expect(calls.setAuth).toHaveLength(0);
+      expect(calls.setAuth).toHaveLength(1);
+      expect(
+        await calls.setAuth[0]!.fetchToken({ forceRefreshToken: false }),
+      ).toBeNull();
       expect(observed).toHaveLength(1);
       expect(snapshotAuth(view.auth())).toEqual({
         isLoading: false,
@@ -377,6 +380,7 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
         isBackendRejected: false,
       });
       view.dispose();
+      expect(calls.setAuth).toHaveLength(2);
     } finally {
       console.error = originalError;
     }
@@ -532,6 +536,76 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
       expect(auth.isAuthenticated).toBe(true);
 
       dispose();
+    } finally {
+      console.error = originalError;
+    }
+  });
+
+  test('clears pre-existing client auth and keeps cleanup registered when useAuth throws', async () => {
+    const first = createMockConvexClient();
+    const second = createMockConvexClient();
+    // Simulate a reused client that previously held an authenticated session.
+    first.client.setAuth(
+      async () => 'prior-user-token',
+      () => {},
+    );
+    second.client.setAuth(
+      async () => 'second-user-token',
+      () => {},
+    );
+
+    const [activeClient, setActiveClient] = createSignal(first.client);
+    const observedErrors: unknown[] = [];
+    const originalError = console.error;
+    console.error = () => {};
+
+    let auth!: ConvexAuthState;
+    const Probe = () => {
+      auth = useConvexAuth();
+      return null;
+    };
+
+    try {
+      const dispose = createRoot(dispose => {
+        <ConvexProviderWithAuth
+          client={activeClient()}
+          onAuthError={e => observedErrors.push(e)}
+          useAuth={() => {
+            throw new Error('bridge setup boom');
+          }}
+        >
+          <Probe />
+        </ConvexProviderWithAuth>;
+        return dispose;
+      });
+
+      expect(observedErrors).toHaveLength(1);
+      expect(snapshotAuth(auth)).toEqual({
+        isLoading: false,
+        isAuthenticated: false,
+        isBackendRejected: false,
+      });
+
+      // Pre-existing credentials on first client must be wiped immediately.
+      expect(first.calls.setAuth).toHaveLength(2);
+      expect(
+        await first.calls.setAuth[1]!.fetchToken({ forceRefreshToken: false }),
+      ).toBeNull();
+
+      // Swapping `props.client` while bridge is failed also clears the new client.
+      setActiveClient(second.client);
+      await flush();
+      expect(second.calls.setAuth).toHaveLength(2);
+      expect(
+        await second.calls.setAuth[1]!.fetchToken({ forceRefreshToken: false }),
+      ).toBeNull();
+
+      // Unmounting clears the currently active client cleanly.
+      dispose();
+      expect(second.calls.setAuth).toHaveLength(3);
+      expect(
+        await second.calls.setAuth[2]!.fetchToken({ forceRefreshToken: false }),
+      ).toBeNull();
     } finally {
       console.error = originalError;
     }

@@ -240,6 +240,113 @@ describe('createPaginatedQuery', () => {
     dispose();
   });
 
+  test('surfaces invalid reactive args via error status and recovers when valid again', async () => {
+    const { client, calls } = createMockConvexClient();
+    type BigIntPaginatedQuery = FunctionReference<
+      'query',
+      'public',
+      { count: bigint; paginationOpts: PaginationOptions },
+      PaginationResult<MessageItem>
+    >;
+    const bigIntPaginatedRef = {
+      _type: 'query',
+    } as unknown as BigIntPaginatedQuery;
+
+    const [queryArgs, setQueryArgs] = createSignal<{ count: bigint }>({
+      count: 7n,
+    });
+    let page!: ReturnType<typeof createPaginatedQuery<BigIntPaginatedQuery>>;
+
+    const dispose = createRoot(dispose => {
+      <ConvexProvider client={client}>
+        {(() => {
+          page = createPaginatedQuery(bigIntPaginatedRef, queryArgs, {
+            initialNumItems: 5,
+          });
+          return null;
+        })()}
+      </ConvexProvider>;
+      return dispose;
+    });
+
+    expect(calls.onPaginatedUpdate).toHaveLength(1);
+    calls.onPaginatedUpdate[0]!.emit([{ id: '1', body: 'ok' }], 'CanLoadMore');
+    expect(page.results()).toEqual([{ id: '1', body: 'ok' }]);
+
+    setQueryArgs({ count: 2n ** 64n });
+    await flush();
+    expect(calls.onPaginatedUpdate[0]!.unsubscribed).toBe(true);
+    expect(page.isError()).toBe(true);
+    expect(page.error()).toBeInstanceOf(Error);
+    expect(page.isLoading()).toBe(false);
+    expect(page.results()).toEqual([]);
+    expect(page.loadMore(5)).toBe(false);
+
+    // Recovers when args become valid again.
+    setQueryArgs({ count: 9n });
+    await flush();
+    expect(calls.onPaginatedUpdate).toHaveLength(2);
+    expect(page.isError()).toBe(false);
+    expect(page.error()).toBeNull();
+    calls.onPaginatedUpdate[1]!.emit(
+      [{ id: '2', body: 'recovered' }],
+      'Exhausted',
+    );
+    expect(page.results()).toEqual([{ id: '2', body: 'recovered' }]);
+
+    dispose();
+  });
+
+  test('skips evaluating options accessor while query args resolve to "skip"', async () => {
+    const { client, calls } = createMockConvexClient();
+    const [selection, setSelection] = createSignal<{
+      channel: string;
+      pageSize: number;
+    } | null>(null);
+    let optionsEvaluations = 0;
+
+    let page!: ReturnType<typeof createPaginatedQuery<ListMessagesQuery>>;
+
+    const dispose = createRoot(dispose => {
+      <ConvexProvider client={client}>
+        {(() => {
+          page = createPaginatedQuery(
+            listMessagesRef,
+            () => {
+              const current = selection();
+              return current ? { channel: current.channel } : 'skip';
+            },
+            () => {
+              optionsEvaluations += 1;
+              const current = selection();
+              if (!current) {
+                throw new Error('options read while skipped');
+              }
+              return { initialNumItems: current.pageSize };
+            },
+          );
+          return null;
+        })()}
+      </ConvexProvider>;
+      return dispose;
+    });
+
+    expect(optionsEvaluations).toBe(0);
+    expect(page.isSkipped()).toBe(true);
+    expect(calls.onPaginatedUpdate).toHaveLength(0);
+
+    setSelection({ channel: 'alerts', pageSize: 15 });
+    await flush();
+    expect(optionsEvaluations).toBe(1);
+    expect(calls.onPaginatedUpdate).toHaveLength(1);
+    expect(calls.onPaginatedUpdate[0]!.args).toEqual({ channel: 'alerts' });
+    expect(calls.onPaginatedUpdate[0]!.options).toEqual({
+      initialNumItems: 15,
+    });
+
+    dispose();
+  });
+
   test('compile-time rejects non-paginated queries', () => {
     const { client } = createMockConvexClient();
     createRoot(dispose => {

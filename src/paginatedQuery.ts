@@ -7,7 +7,6 @@ import type {
   PaginationOptions,
   PaginationResult,
 } from 'convex/server';
-import { type Value, convexToJson } from 'convex/values';
 import {
   type Accessor,
   batch,
@@ -15,8 +14,10 @@ import {
   createMemo,
   createSignal,
   onCleanup,
+  untrack,
 } from 'solid-js';
 import { useConvexClient } from './context.js';
+import { errorSpecKey, serializeConvexKey, toError } from './queryShared.js';
 import type { AnyQueryReference, SkipToken } from './types.js';
 
 export type { PaginationStatus };
@@ -91,38 +92,25 @@ interface RawPaginatedUpdate<Item> {
 }
 
 type ResolvedPaginatedSpec<Args> =
-  | { skipped: true; key: 'skip' }
+  | { kind: 'skipped'; key: 'skip' }
+  | { kind: 'error'; error: Error; key: string }
   | {
-      skipped: false;
+      kind: 'ready';
       args: Args;
       initialNumItems: number;
       key: string;
     };
 
 function stripPaginationOpts<T extends Record<string, unknown>>(args: T): T {
-  if (!('paginationOpts' in args)) {
+  if (
+    typeof args !== 'object' ||
+    args === null ||
+    !('paginationOpts' in args)
+  ) {
     return args;
   }
   const { paginationOpts: _omitted, ...rest } = args;
   return rest as T;
-}
-
-function serializePaginatedKey(
-  args: Record<string, unknown>,
-  initialNumItems: number,
-): string {
-  try {
-    return JSON.stringify({
-      args: convexToJson(args as Value),
-      initialNumItems,
-    });
-  } catch {
-    return JSON.stringify({ args, initialNumItems });
-  }
-}
-
-function toError(err: unknown): Error {
-  return err instanceof Error ? err : new Error(String(err));
 }
 
 function getPaginatedUpdater(client: ConvexClient) {
@@ -189,25 +177,37 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
         typeof args === 'function'
           ? (args as Accessor<PaginatedQueryArgs<Query> | SkipToken>)()
           : args;
-      const evaluatedOptions =
-        typeof options === 'function' ? options() : options;
 
       if (evaluatedArgs === 'skip') {
-        return { skipped: true, key: 'skip' };
+        return { kind: 'skipped', key: 'skip' };
       }
+
+      const evaluatedOptions =
+        typeof options === 'function' ? options() : options;
 
       const stripped = stripPaginationOpts(
         (evaluatedArgs ?? {}) as Record<string, unknown>,
       ) as PaginatedQueryArgs<Query>;
 
+      const serialized = serializeConvexKey(
+        stripped as Record<string, unknown>,
+        {
+          initialNumItems: evaluatedOptions.initialNumItems,
+        },
+      );
+      if (!serialized.ok) {
+        return {
+          kind: 'error',
+          error: serialized.error,
+          key: errorSpecKey(serialized.error),
+        };
+      }
+
       return {
-        skipped: false,
+        kind: 'ready',
         args: stripped,
         initialNumItems: evaluatedOptions.initialNumItems,
-        key: serializePaginatedKey(
-          stripped as Record<string, unknown>,
-          evaluatedOptions.initialNumItems,
-        ),
+        key: serialized.key,
       };
     },
     undefined,
@@ -231,13 +231,22 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
     cleanupSubscription();
     const myGen = generation;
 
+    if (spec.kind === 'error') {
+      batch(() => {
+        setResults(() => []);
+        setError(() => spec.error);
+        setStatus('LoadingFirstPage');
+      });
+      return;
+    }
+
     batch(() => {
       setResults(() => []);
       setError(null);
-      setStatus(spec.skipped ? 'Skipped' : 'LoadingFirstPage');
+      setStatus(spec.kind === 'skipped' ? 'Skipped' : 'LoadingFirstPage');
     });
 
-    if (spec.skipped || convex.disabled) {
+    if (spec.kind === 'skipped' || convex.disabled) {
       return;
     }
 
@@ -305,8 +314,8 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
     }
   };
 
-  const initialSpec = resolvedSpec();
-  applySpec(initialSpec);
+  const initialSpec = untrack(resolvedSpec);
+  untrack(() => applySpec(initialSpec));
 
   createEffect((prevKey: string) => {
     const spec = resolvedSpec();

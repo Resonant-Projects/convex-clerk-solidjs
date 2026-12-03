@@ -15,8 +15,8 @@ export function createMutation<Mutation extends AnyMutationReference>(
 ) => Promise<Awaited<FunctionReturnType<Mutation>>> {
   const convex = useConvexClient();
 
-  return (...args: FunctionCallArgs<Mutation>) => {
+  return async (...args: FunctionCallArgs<Mutation>) => {
     const fullArgs = (args[0] ?? {}) as FunctionArgs<Mutation>;
-    return convex.mutation(mutation, fullArgs);
+    return await convex.mutation(mutation, fullArgs);
   };
 }

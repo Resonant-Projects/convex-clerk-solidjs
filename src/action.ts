@@ -15,8 +15,8 @@ export function createAction<Action extends AnyActionReference>(
 ) => Promise<Awaited<FunctionReturnType<Action>>> {
   const convex = useConvexClient();
 
-  return (...args: FunctionCallArgs<Action>) => {
+  return async (...args: FunctionCallArgs<Action>) => {
     const fullArgs = (args[0] ?? {}) as FunctionArgs<Action>;
-    return convex.action(action, fullArgs);
+    return await convex.action(action, fullArgs);
   };
 }

@@ -85,7 +85,9 @@ export function createMockConvexClient(options: MockConvexOptions = {}) {
   };
 
   const keyFor = (ref: any, args: any) =>
-    `${JSON.stringify(ref)}::${JSON.stringify(args)}`;
+    `${JSON.stringify(ref)}::${JSON.stringify(args, (_k, v) =>
+      typeof v === 'bigint' ? `${v.toString()}n` : v,
+    )}`;
 
   const client: Record<string, any> = {
     get disabled() {

@@ -250,6 +250,92 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
     dispose();
   });
 
+  test('createQueryWithStatus and createQuery surface argument serialization errors and recover on valid args', async () => {
+    const { client, calls } = createMockConvexClient();
+    type BigIntQuery = FunctionReference<
+      'query',
+      'public',
+      { id: bigint },
+      string
+    >;
+    const bigIntRef = { _type: 'query' } as unknown as BigIntQuery;
+
+    const [argValue, setArgValue] = createSignal<{ id: bigint }>({
+      id: 2n ** 64n,
+    });
+
+    let status!: ReturnType<typeof createQueryWithStatus<BigIntQuery>>;
+    let plainQuery!: ReturnType<typeof createQuery<BigIntQuery>>;
+
+    const dispose = createRoot(dispose => {
+      <ConvexProvider client={client}>
+        {(() => {
+          status = createQueryWithStatus(bigIntRef, argValue);
+          plainQuery = createQuery(bigIntRef, argValue);
+          return null;
+        })()}
+      </ConvexProvider>;
+      return dispose;
+    });
+
+    // Starts in error state without throwing during setup or opening a broken subscription.
+    expect(status.status()).toBe('error');
+    expect(status.isError()).toBe(true);
+    expect(status.error()).toBeInstanceOf(Error);
+    expect(calls.onUpdate).toHaveLength(0);
+    expect(() => plainQuery()).toThrow(/64-bit signed integer/i);
+
+    // Recovers when args become valid.
+    setArgValue({ id: 42n });
+    await flush();
+    expect(status.status()).toBe('loading');
+    expect(status.isError()).toBe(false);
+    expect(status.error()).toBeNull();
+    expect(calls.onUpdate).toHaveLength(2);
+
+    calls.onUpdate[0]!.emit('ok-status');
+    calls.onUpdate[1]!.emit('ok-plain');
+    expect(status.status()).toBe('success');
+    expect(status.data()).toBe('ok-status');
+    expect(plainQuery()).toBe('ok-plain');
+
+    // Transitions back to error cleanly when args become invalid again, unsubscribing prior subs.
+    setArgValue({ id: -(2n ** 64n) });
+    await flush();
+    expect(calls.onUpdate[0]!.unsubscribed).toBe(true);
+    expect(calls.onUpdate[1]!.unsubscribed).toBe(true);
+    expect(status.status()).toBe('error');
+    expect(status.isError()).toBe(true);
+    expect(status.data()).toBeUndefined();
+    expect(() => plainQuery()).toThrow(/64-bit signed integer/i);
+
+    dispose();
+  });
+
+  test('createQueryWithStatus surfaces synchronous onUpdate throws as error state', () => {
+    const { client } = createMockConvexClient();
+    (client as unknown as { onUpdate: () => never }).onUpdate = () => {
+      throw new Error('sync subscription boom');
+    };
+
+    let status!: ReturnType<typeof createQueryWithStatus<GetItemQuery>>;
+    const dispose = createRoot(dispose => {
+      <ConvexProvider client={client}>
+        {(() => {
+          status = createQueryWithStatus(getItemRef, { id: '1' });
+          return null;
+        })()}
+      </ConvexProvider>;
+      return dispose;
+    });
+
+    expect(status.status()).toBe('error');
+    expect(status.isError()).toBe(true);
+    expect(status.error()?.message).toBe('sync subscription boom');
+
+    dispose();
+  });
+
   test('compile-time enforcement requires args when query declares required args', () => {
     const { client } = createMockConvexClient();
     createRoot(dispose => {

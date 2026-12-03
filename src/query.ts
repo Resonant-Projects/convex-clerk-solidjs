@@ -1,5 +1,4 @@
 import type { FunctionArgs, FunctionReturnType } from 'convex/server';
-import { type Value, convexToJson } from 'convex/values';
 import {
   type Accessor,
   batch,
@@ -7,8 +6,10 @@ import {
   createMemo,
   createSignal,
   onCleanup,
+  untrack,
 } from 'solid-js';
 import { useConvexClient } from './context.js';
+import { errorSpecKey, serializeConvexKey, toError } from './queryShared.js';
 import type { AnyQueryReference, QueryArgsInput, SkipToken } from './types.js';
 
 /**
@@ -30,20 +31,9 @@ export interface QueryStatus<T> {
 }
 
 type ResolvedQuerySpec<Args> =
-  | { skipped: true; key: 'skip' }
-  | { skipped: false; args: Args; key: string };
-
-function serializeArgsKey(args: Record<string, unknown>): string {
-  try {
-    return JSON.stringify(convexToJson(args as Value));
-  } catch {
-    return JSON.stringify(args);
-  }
-}
-
-function toQueryError(err: unknown): Error {
-  return err instanceof Error ? err : new Error(String(err));
-}
+  | { kind: 'skipped'; key: 'skip' }
+  | { kind: 'error'; error: Error; key: string }
+  | { kind: 'ready'; args: Args; key: string };
 
 function createQuerySubscription<Query extends AnyQueryReference>(
   query: Query,
@@ -63,14 +53,25 @@ function createQuerySubscription<Query extends AnyQueryReference>(
           : rawArgs;
 
       if (evaluated === 'skip') {
-        return { skipped: true, key: 'skip' };
+        return { kind: 'skipped', key: 'skip' };
       }
 
       const normalized = (evaluated ?? {}) as FunctionArgs<Query>;
+      const serialized = serializeConvexKey(
+        normalized as Record<string, unknown>,
+      );
+      if (!serialized.ok) {
+        return {
+          kind: 'error',
+          error: serialized.error,
+          key: errorSpecKey(serialized.error),
+        };
+      }
+
       return {
-        skipped: false,
+        kind: 'ready',
         args: normalized,
-        key: serializeArgsKey(normalized as Record<string, unknown>),
+        key: serialized.key,
       };
     },
     undefined,
@@ -99,44 +100,53 @@ function createQuerySubscription<Query extends AnyQueryReference>(
     cleanupSubscription();
     const myGen = generation;
 
+    if (spec.kind === 'error') {
+      batch(() => {
+        setData(() => undefined);
+        setError(() => spec.error);
+        setStatus('error');
+      });
+      return;
+    }
+
     batch(() => {
       setData(() => undefined);
       setError(null);
-      setStatus(spec.skipped ? 'skipped' : 'loading');
+      setStatus(spec.kind === 'skipped' ? 'skipped' : 'loading');
     });
 
-    if (spec.skipped || convex.disabled) {
+    if (spec.kind === 'skipped' || convex.disabled) {
       return;
     }
 
     let deliveredSync = false;
 
-    const unsubscribe = convex.onUpdate(
-      query,
-      spec.args,
-      (result: FunctionReturnType<Query>) => {
-        if (myGen !== generation) return;
-        deliveredSync = true;
-        batch(() => {
-          setData(() => result);
-          setError(null);
-          setStatus('success');
-        });
-      },
-      (err: Error) => {
-        if (myGen !== generation) return;
-        deliveredSync = true;
-        batch(() => {
-          setError(() => toQueryError(err));
-          setStatus('error');
-        });
-      },
-    );
+    try {
+      const unsubscribe = convex.onUpdate(
+        query,
+        spec.args,
+        (result: FunctionReturnType<Query>) => {
+          if (myGen !== generation) return;
+          deliveredSync = true;
+          batch(() => {
+            setData(() => result);
+            setError(null);
+            setStatus('success');
+          });
+        },
+        (err: Error) => {
+          if (myGen !== generation) return;
+          deliveredSync = true;
+          batch(() => {
+            setError(() => toError(err));
+            setStatus('error');
+          });
+        },
+      );
 
-    activeUnsubscribe = unsubscribe;
+      activeUnsubscribe = unsubscribe;
 
-    if (!deliveredSync && myGen === generation) {
-      try {
+      if (!deliveredSync && myGen === generation) {
         const cached = unsubscribe.getCurrentValue();
         if (cached !== undefined && myGen === generation) {
           batch(() => {
@@ -145,21 +155,22 @@ function createQuerySubscription<Query extends AnyQueryReference>(
             setStatus('success');
           });
         }
-      } catch (err) {
-        if (myGen === generation) {
-          batch(() => {
-            setError(() => toQueryError(err));
-            setStatus('error');
-          });
-        }
+      }
+    } catch (err) {
+      if (myGen === generation) {
+        batch(() => {
+          setError(() => toError(err));
+          setStatus('error');
+        });
       }
     }
   };
 
   // Subscribe and seed synchronously so the very first read during component
-  // setup (and skipped status during SSR) sees up-to-date cache/skip state.
-  const initialSpec = resolvedSpec();
-  applySpec(initialSpec);
+  // setup (and skipped status during SSR) sees up-to-date cache/skip state,
+  // without subscribing any enclosing JSX/memo scope to future arg changes.
+  const initialSpec = untrack(resolvedSpec);
+  untrack(() => applySpec(initialSpec));
 
   createEffect((prevKey: string) => {
     const spec = resolvedSpec();
