@@ -273,6 +273,31 @@ describe('router-agnostic createAuthGuard + Backend Auth State', () => {
       nav.navigateWithAuth('/projects', true);
       expect(router.navigations.at(-1)).toBe('/projects');
 
+      // Loading and backend-rejected sessions must NOT bounce to /sign-in.
+      const [loading, setLoading] = createSignal(true);
+      const [rejected, setRejected] = createSignal(false);
+      const { nav: navPending, dispose: disposePending } = createRoot(d => ({
+        nav: createAuthNavigation(router.adapter, () => ({
+          isLoading: loading(),
+          isAuthenticated: false,
+          isBackendRejected: rejected(),
+        })),
+        dispose: d,
+      }));
+
+      navPending.navigateWithAuth('/settings', true);
+      expect(router.navigations.at(-1)).toBe('/settings');
+
+      setLoading(false);
+      setRejected(true);
+      navPending.navigateWithAuth('/settings', true);
+      expect(router.navigations.at(-1)).toBe('/settings');
+
+      setRejected(false);
+      navPending.navigateWithAuth('/settings', true);
+      expect(router.navigations.at(-1)).toBe('/sign-in?redirectTo=%2Fsettings');
+      disposePending();
+
       dispose();
     } finally {
       globalThis.window = prevWindow;

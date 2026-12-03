@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { FunctionReference } from 'convex/server';
 import { createRoot, createSignal } from 'solid-js';
 import {
   ConvexProvider,
@@ -6,6 +7,7 @@ import {
   useConvexAuth,
   useConvexClient,
 } from '../src/provider.js';
+import { createQuery } from '../src/query.js';
 import type { ConvexAuthState } from '../src/types.js';
 import { createMockAuthBridge, createMockConvexClient } from './helpers.js';
 
@@ -379,34 +381,56 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
     }
   });
 
-  test('clears old client when props.client swaps and clears active client on unmount', async () => {
+  test('clears old client, remounts consumers onto replacement client, and clears active client on unmount', async () => {
     const first = createMockConvexClient();
     const second = createMockConvexClient();
     const bridge = createMockAuthBridge({ isAuthenticated: true });
     const [activeClient, setActiveClient] = createSignal(first.client);
+    const listRef = { _type: 'query' } as unknown as FunctionReference<
+      'query',
+      'public',
+      Record<string, never>,
+      string[]
+    >;
+    const mountedClients: unknown[] = [];
+
+    const Consumer = () => {
+      mountedClients.push(useConvexClient());
+      createQuery(listRef);
+      return null;
+    };
 
     const dispose = createRoot(dispose => {
       <ConvexProviderWithAuth client={activeClient()} useAuth={bridge.useAuth}>
-        {null}
+        <Consumer />
       </ConvexProviderWithAuth>;
       return dispose;
     });
 
     expect(first.calls.setAuth).toHaveLength(1);
+    expect(mountedClients).toEqual([first.client]);
+    expect(first.calls.onUpdate).toHaveLength(1);
+    expect(first.calls.onUpdate[0]!.unsubscribed).toBe(false);
+
     setActiveClient(second.client);
     await flush();
 
-    // First client should have received null-fetcher cleanup before second bound.
+    // First client should have received null-fetcher cleanup before second bound,
+    // and mounted child consumers must rebind to the replacement client.
     expect(first.calls.setAuth).toHaveLength(2);
     expect(
       await first.calls.setAuth[1]!.fetchToken({ forceRefreshToken: false }),
     ).toBeNull();
+    expect(first.calls.onUpdate[0]!.unsubscribed).toBe(true);
     expect(second.calls.setAuth).toHaveLength(1);
+    expect(mountedClients).toEqual([first.client, second.client]);
+    expect(second.calls.onUpdate).toHaveLength(1);
 
     dispose();
     expect(second.calls.setAuth).toHaveLength(2);
     expect(
       await second.calls.setAuth[1]!.fetchToken({ forceRefreshToken: false }),
     ).toBeNull();
+    expect(second.calls.onUpdate[0]!.unsubscribed).toBe(true);
   });
 });

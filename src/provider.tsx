@@ -1,5 +1,11 @@
 import type { ConvexClient } from 'convex/browser';
-import { createEffect, createSignal, onCleanup } from 'solid-js';
+import {
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+} from 'solid-js';
 import type { Component, JSX } from 'solid-js';
 import {
   ConvexAuthContext,
@@ -51,14 +57,21 @@ function reportAuthError(
  * @returns Provider element wrapping `props.children`
  */
 export const ConvexProvider: Component<ConvexProviderProps> = props => {
-  assertValidConvexClient(props.client, 'ConvexProvider');
+  const validClient = createMemo(() => {
+    assertValidConvexClient(props.client, 'ConvexProvider');
+    return props.client;
+  });
 
   return (
-    <ConvexClientContext.Provider value={props.client}>
-      <ConvexAuthContext.Provider value={DEFAULT_UNAUTHENTICATED_STATE}>
-        {props.children}
-      </ConvexAuthContext.Provider>
-    </ConvexClientContext.Provider>
+    <Show when={validClient()} keyed>
+      {currentClient => (
+        <ConvexClientContext.Provider value={currentClient}>
+          <ConvexAuthContext.Provider value={DEFAULT_UNAUTHENTICATED_STATE}>
+            {props.children}
+          </ConvexAuthContext.Provider>
+        </ConvexClientContext.Provider>
+      )}
+    </Show>
   );
 };
 
@@ -294,11 +307,20 @@ export const ConvexProviderWithAuth: Component<
     },
   };
 
+  const validClient = createMemo(() => {
+    assertValidConvexClient(props.client, 'ConvexProviderWithAuth');
+    return props.client;
+  });
+
   return (
-    <ConvexClientContext.Provider value={props.client}>
-      <ConvexAuthContext.Provider value={contextValue}>
-        {props.children}
-      </ConvexAuthContext.Provider>
-    </ConvexClientContext.Provider>
+    <Show when={validClient()} keyed>
+      {currentClient => (
+        <ConvexClientContext.Provider value={currentClient}>
+          <ConvexAuthContext.Provider value={contextValue}>
+            {props.children}
+          </ConvexAuthContext.Provider>
+        </ConvexClientContext.Provider>
+      )}
+    </Show>
   );
 };

@@ -9,7 +9,7 @@ Reactive [Convex](https://convex.dev) client bindings for [SolidJS](https://www.
 ## Installation
 
 ```bash
-bun add @resonant-projects/convex-solidjs convex solid-js
+bun add @resonant-projects/convex-solidjs convex "solid-js@^1.9.8"
 ```
 
 Install optional peer dependencies only for the subpaths you use:

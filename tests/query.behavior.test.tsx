@@ -140,41 +140,80 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
     dispose();
   });
 
-  test('seeds synchronously from getCurrentValue() for cached results and cached errors', () => {
+  test('exposes cached results, cached errors, and skipped status on the very first synchronous read (including SSR disabled client)', () => {
     const cachedHarness = createMockConvexClient();
     cachedHarness.setCachedQueryResult(futureListRef, {}, ['cached-row']);
 
-    let list!: () => string[] | undefined;
+    let firstReadData: string[] | undefined;
     const dispose1 = createRoot(dispose => {
       <ConvexProvider client={cachedHarness.client}>
         {(() => {
-          list = createQuery(futureListRef);
+          const list = createQuery(futureListRef);
+          // Read immediately during synchronous setup (before createRoot returns).
+          firstReadData = list();
           return null;
         })()}
       </ConvexProvider>;
       return dispose;
     });
-    expect(list()).toEqual(['cached-row']);
+    expect(firstReadData).toEqual(['cached-row']);
+    // Subscribed once synchronously during setup (no duplicate effect subscription).
+    expect(cachedHarness.calls.onUpdate).toHaveLength(1);
     dispose1();
 
     const errorHarness = createMockConvexClient();
     const cachedErr = new ConvexError({ code: 'NOT_FOUND' });
     errorHarness.setCachedQueryError(getItemRef, { id: 'missing' }, cachedErr);
 
-    let status!: ReturnType<typeof createQueryWithStatus<GetItemQuery>>;
+    let firstReadStatus!: string;
+    let firstReadIsError = false;
+    let firstReadError!: Error | null;
+    let firstReadThrows = false;
     const dispose2 = createRoot(dispose => {
       <ConvexProvider client={errorHarness.client}>
         {(() => {
-          status = createQueryWithStatus(getItemRef, { id: 'missing' });
+          const status = createQueryWithStatus(getItemRef, { id: 'missing' });
+          firstReadStatus = status.status();
+          firstReadIsError = status.isError();
+          firstReadError = status.error();
+          const q = createQuery(getItemRef, { id: 'missing' });
+          try {
+            q();
+          } catch (err) {
+            firstReadThrows = err === cachedErr;
+          }
           return null;
         })()}
       </ConvexProvider>;
       return dispose;
     });
-    expect(status.status()).toBe('error');
-    expect(status.isError()).toBe(true);
-    expect(status.error()).toBe(cachedErr);
+    expect(firstReadStatus).toBe('error');
+    expect(firstReadIsError).toBe(true);
+    expect(firstReadError).toBe(cachedErr);
+    expect(firstReadThrows).toBe(true);
     dispose2();
+
+    // Skipped status must also be immediate even on an SSR disabled client.
+    const ssrHarness = createMockConvexClient({ disabled: true });
+    let ssrStatus!: string;
+    let ssrSkipped = false;
+    let ssrLoading = true;
+    const dispose3 = createRoot(dispose => {
+      <ConvexProvider client={ssrHarness.client}>
+        {(() => {
+          const status = createQueryWithStatus(getItemRef, 'skip');
+          ssrStatus = status.status();
+          ssrSkipped = status.isSkipped();
+          ssrLoading = status.isLoading();
+          return null;
+        })()}
+      </ConvexProvider>;
+      return dispose;
+    });
+    expect(ssrStatus).toBe('skipped');
+    expect(ssrSkipped).toBe(true);
+    expect(ssrLoading).toBe(false);
+    dispose3();
   });
 
   test('createQuery preserves ConvexError and throws on read for ErrorBoundary', () => {

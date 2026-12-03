@@ -84,20 +84,31 @@ function createQuerySubscription<Query extends AnyQueryReference>(
   const [status, setStatus] = createSignal<QueryLifecycleStatus>('loading');
 
   let generation = 0;
+  let activeUnsubscribe: (() => void) | null = null;
 
-  createEffect(() => {
-    const spec = resolvedSpec();
-    const myGen = ++generation;
+  const cleanupSubscription = () => {
+    generation += 1;
+    if (activeUnsubscribe) {
+      const unsub = activeUnsubscribe;
+      activeUnsubscribe = null;
+      unsub();
+    }
+  };
 
-    setData(() => undefined);
-    setError(null);
+  const applySpec = (spec: ResolvedQuerySpec<FunctionArgs<Query>>) => {
+    cleanupSubscription();
+    const myGen = generation;
 
-    if (spec.skipped) {
-      setStatus('skipped');
+    batch(() => {
+      setData(() => undefined);
+      setError(null);
+      setStatus(spec.skipped ? 'skipped' : 'loading');
+    });
+
+    if (spec.skipped || convex.disabled) {
       return;
     }
 
-    setStatus('loading');
     let deliveredSync = false;
 
     const unsubscribe = convex.onUpdate(
@@ -122,26 +133,45 @@ function createQuerySubscription<Query extends AnyQueryReference>(
       },
     );
 
-    if (!deliveredSync) {
+    activeUnsubscribe = unsubscribe;
+
+    if (!deliveredSync && myGen === generation) {
       try {
         const cached = unsubscribe.getCurrentValue();
         if (cached !== undefined && myGen === generation) {
-          setData(() => cached);
-          setError(null);
-          setStatus('success');
+          batch(() => {
+            setData(() => cached);
+            setError(null);
+            setStatus('success');
+          });
         }
       } catch (err) {
         if (myGen === generation) {
-          setError(() => toQueryError(err));
-          setStatus('error');
+          batch(() => {
+            setError(() => toQueryError(err));
+            setStatus('error');
+          });
         }
       }
     }
+  };
 
-    onCleanup(() => {
-      generation += 1;
-      unsubscribe();
-    });
+  // Subscribe and seed synchronously so the very first read during component
+  // setup (and skipped status during SSR) sees up-to-date cache/skip state.
+  const initialSpec = resolvedSpec();
+  applySpec(initialSpec);
+
+  createEffect((prevKey: string) => {
+    const spec = resolvedSpec();
+    if (spec.key === prevKey) {
+      return spec.key;
+    }
+    applySpec(spec);
+    return spec.key;
+  }, initialSpec.key);
+
+  onCleanup(() => {
+    cleanupSubscription();
   });
 
   return { data, error, status };
@@ -150,8 +180,8 @@ function createQuerySubscription<Query extends AnyQueryReference>(
 /**
  * Create a reactive SolidJS accessor subscribed to a Convex query.
  * Automatically re-subscribes when reactive args change, stays idle when
- * given `'skip'`, and throws query errors on read so `<ErrorBoundary>` can
- * handle them.
+ * given `'skip'`, seeds synchronously from cached results on first read, and
+ * throws query errors on read so `<ErrorBoundary>` can handle them.
  *
  * @param query - A Convex query function reference
  * @param args - Arguments object, `'skip'`, or a reactive accessor returning either

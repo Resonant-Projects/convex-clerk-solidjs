@@ -44,7 +44,15 @@ export function createAuthNavigation(
     requireAuth = false,
     signInPath = '/sign-in',
   ) => {
-    if (requireAuth && !readAuth().isAuthenticated) {
+    const auth = readAuth();
+    // Only bounce to sign-in once auth has settled as signed out; loading and
+    // backend-rejected sessions proceed so the target guard can wait or report.
+    if (
+      requireAuth &&
+      !auth.isLoading &&
+      !auth.isBackendRejected &&
+      !auth.isAuthenticated
+    ) {
       const separator = signInPath.includes('?') ? '&' : '?';
       router.navigate(
         `${signInPath}${separator}redirectTo=${encodeURIComponent(path)}`,

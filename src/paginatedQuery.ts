@@ -99,6 +99,14 @@ type ResolvedPaginatedSpec<Args> =
       key: string;
     };
 
+function stripPaginationOpts<T extends Record<string, unknown>>(args: T): T {
+  if (!('paginationOpts' in args)) {
+    return args;
+  }
+  const { paginationOpts: _omitted, ...rest } = args;
+  return rest as T;
+}
+
 function serializePaginatedKey(
   args: Record<string, unknown>,
   initialNumItems: number,
@@ -133,6 +141,10 @@ function getPaginatedUpdater(client: ConvexClient) {
 /**
  * Subscribe to a paginated Convex query reactively.
  *
+ * Unlike React per-render hooks, `loadMore` is returned once at setup and
+ * delegates to the active subscription generation while guarding calls during
+ * resets, `'skip'`, or after disposal.
+ *
  * @experimental Built on `ConvexClient.onPaginatedUpdate_experimental` (which
  * shares pagination state across identical `(query, args, initialNumItems)`
  * subscriptions because upstream uses `id: -1`, and whose internal page-split
@@ -163,6 +175,7 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
   const [error, setError] = createSignal<Error | null>(null);
 
   let generation = 0;
+  let activeUnsubscribe: (() => void) | null = null;
   let activeLoadMore: LoadMoreOfPaginatedQuery | null = null;
   let activeLoadMoreGen = -1;
   let isDisposed = false;
@@ -183,13 +196,16 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
         return { skipped: true, key: 'skip' };
       }
 
-      const normalized = (evaluatedArgs ?? {}) as PaginatedQueryArgs<Query>;
+      const stripped = stripPaginationOpts(
+        (evaluatedArgs ?? {}) as Record<string, unknown>,
+      ) as PaginatedQueryArgs<Query>;
+
       return {
         skipped: false,
-        args: normalized,
+        args: stripped,
         initialNumItems: evaluatedOptions.initialNumItems,
         key: serializePaginatedKey(
-          normalized as Record<string, unknown>,
+          stripped as Record<string, unknown>,
           evaluatedOptions.initialNumItems,
         ),
       };
@@ -198,23 +214,30 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
     { equals: (a, b) => a.key === b.key },
   );
 
-  createEffect(() => {
-    const spec = resolvedSpec();
-    const myGen = ++generation;
-
+  const cleanupSubscription = () => {
+    generation += 1;
     activeLoadMore = null;
     activeLoadMoreGen = -1;
-    setResults(() => []);
-    setError(null);
-
-    if (spec.skipped) {
-      setStatus('Skipped');
-      return;
+    if (activeUnsubscribe) {
+      const unsub = activeUnsubscribe;
+      activeUnsubscribe = null;
+      unsub();
     }
+  };
 
-    setStatus('LoadingFirstPage');
+  const applySpec = (
+    spec: ResolvedPaginatedSpec<PaginatedQueryArgs<Query>>,
+  ) => {
+    cleanupSubscription();
+    const myGen = generation;
 
-    if (convex.disabled) {
+    batch(() => {
+      setResults(() => []);
+      setError(null);
+      setStatus(spec.skipped ? 'Skipped' : 'LoadingFirstPage');
+    });
+
+    if (spec.skipped || convex.disabled) {
       return;
     }
 
@@ -235,13 +258,15 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
       const update = raw as RawPaginatedUpdate<Item> | undefined;
       if (!update) return;
       deliveredSync = true;
+      // Install loadMore before batch flushes status so synchronous reactive
+      // effects observing `CanLoadMore` can invoke `loadMore()` immediately.
+      activeLoadMore = update.loadMore;
+      activeLoadMoreGen = myGen;
       batch(() => {
         setResults(() => update.results);
         setStatus(update.status);
         setError(null);
       });
-      activeLoadMore = update.loadMore;
-      activeLoadMoreGen = myGen;
     };
 
     try {
@@ -259,7 +284,9 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
         },
       );
 
-      if (!deliveredSync) {
+      activeUnsubscribe = unsubscribe;
+
+      if (!deliveredSync && myGen === generation) {
         try {
           const cached = unsubscribe.getCurrentValue();
           if (cached !== undefined) {
@@ -271,25 +298,28 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
           }
         }
       }
-
-      onCleanup(() => {
-        generation += 1;
-        activeLoadMore = null;
-        activeLoadMoreGen = -1;
-        unsubscribe();
-      });
     } catch (err) {
       if (myGen === generation && !isDisposed) {
         setError(() => toError(err));
       }
     }
-  });
+  };
+
+  const initialSpec = resolvedSpec();
+  applySpec(initialSpec);
+
+  createEffect((prevKey: string) => {
+    const spec = resolvedSpec();
+    if (spec.key === prevKey) {
+      return spec.key;
+    }
+    applySpec(spec);
+    return spec.key;
+  }, initialSpec.key);
 
   onCleanup(() => {
     isDisposed = true;
-    generation += 1;
-    activeLoadMore = null;
-    activeLoadMoreGen = -1;
+    cleanupSubscription();
   });
 
   const loadMore: LoadMoreOfPaginatedQuery = numItems => {

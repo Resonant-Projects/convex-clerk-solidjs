@@ -4,7 +4,7 @@ import type {
   PaginationOptions,
   PaginationResult,
 } from 'convex/server';
-import { createRoot, createSignal } from 'solid-js';
+import { createEffect, createRoot, createSignal } from 'solid-js';
 import { createPaginatedQuery } from '../src/paginatedQuery.js';
 import { ConvexProvider } from '../src/provider.js';
 import { createMockConvexClient } from './helpers.js';
@@ -194,6 +194,50 @@ describe('createPaginatedQuery', () => {
     expect(ssrPage.error()).toBeNull();
     expect(ssrPage.loadMore(5)).toBe(false);
     disposeSsr();
+  });
+
+  test('installs loadMore before publishing CanLoadMore and strips runtime paginationOpts', async () => {
+    const { client, calls } = createMockConvexClient();
+    const [cursor, setCursor] = createSignal<string | null>(null);
+    let page!: ReturnType<typeof createPaginatedQuery<ListMessagesQuery>>;
+    let immediateLoadMoreResult = false;
+
+    const dispose = createRoot(dispose => {
+      <ConvexProvider client={client}>
+        {(() => {
+          page = createPaginatedQuery(
+            listMessagesRef,
+            () =>
+              ({
+                channel: 'general',
+                // Extra runtime paginationOpts passed through an existing object must be stripped.
+                paginationOpts: { cursor: cursor(), numItems: 5 },
+              }) as unknown as { channel: string },
+            { initialNumItems: 5 },
+          );
+          createEffect(() => {
+            if (page.status() === 'CanLoadMore') {
+              immediateLoadMoreResult = page.loadMore(5);
+            }
+          });
+          return null;
+        })()}
+      </ConvexProvider>;
+      return dispose;
+    });
+
+    expect(calls.onPaginatedUpdate[0]!.args).toEqual({ channel: 'general' });
+    calls.onPaginatedUpdate[0]!.emit([{ id: '1', body: 'hi' }], 'CanLoadMore');
+    expect(immediateLoadMoreResult).toBe(true);
+    expect(calls.onPaginatedUpdate[0]!.loadMoreCalls).toEqual([5]);
+
+    // Changing only the stripped paginationOpts cursor must NOT re-subscribe or reset results!
+    setCursor('cursor_2');
+    await flush();
+    expect(calls.onPaginatedUpdate).toHaveLength(1);
+    expect(page.results()).toEqual([{ id: '1', body: 'hi' }]);
+
+    dispose();
   });
 
   test('compile-time rejects non-paginated queries', () => {
