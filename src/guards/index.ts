@@ -1,3 +1,4 @@
+export * from './core.js';
 export {
   useAuthGuard,
   useRequireAuth,
@@ -6,10 +7,3 @@ export {
   useRequireFeature,
 } from './useAuthGuard.js';
 export { useAuthNavigation } from './useAuthNavigation.js';
-export type {
-  AuthGuardConfig,
-  AuthGuardResult,
-  AuthorizationStatus,
-  FeatureChecker,
-  FeatureCheckResult,
-} from './types.js';

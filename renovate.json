@@ -71,6 +71,7 @@
       "description": "Minor and major updates of packages that are also peers join the review-only peer group, so the dev version and the peer range are reviewed together. Keep this list in sync with package.json peerDependencies.",
       "matchPackageNames": [
         "@resonant-projects/clerk-solidjs",
+        "@workos-inc/authkit-js",
         "solid-js",
         "@solidjs/router",
         "convex"

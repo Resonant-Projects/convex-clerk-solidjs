@@ -1,26 +1,48 @@
-// Provider
-export { ConvexProviderWithClerk } from './provider.js';
-export type { ConvexProviderWithClerkProps } from './provider.js';
+// Providers
+export { ConvexProvider, ConvexProviderWithAuth } from './provider.js';
+export type {
+  ConvexProviderProps,
+  ConvexProviderWithAuthProps,
+} from './provider.js';
 
-// Client access
+// Control-flow components
+export { Authenticated, Unauthenticated, AuthLoading } from './components.js';
+
+// Client and auth hooks
 export { useConvexClient } from './client.js';
-
-// Auth state
 export { useConvexAuth } from './auth.js';
 
 // Reactive data hooks
 export { createQuery, createQueryWithStatus } from './query.js';
-export type { QueryStatus } from './query.js';
+export type { QueryLifecycleStatus, QueryStatus } from './query.js';
+export { createPaginatedQuery } from './paginatedQuery.js';
+export type {
+  CreatePaginatedQueryOptions,
+  LoadMoreOfPaginatedQuery,
+  PaginatedQueryArgs,
+  PaginatedQueryArgsInput,
+  PaginatedQueryItem,
+  PaginatedQueryReference,
+  PaginatedQueryResult,
+  PaginationStatus,
+} from './paginatedQuery.js';
+export { createConnectionState } from './connection.js';
 export { createMutation } from './mutation.js';
 export { createAction } from './action.js';
 
 // Types
 export type {
+  AnyActionReference,
+  AnyMutationReference,
+  AnyQueryReference,
+  AuthBridgeState,
   AuthTokenFetcher,
-  UseClerkAuth,
-  ClerkAuth,
+  ConnectionState,
   ConvexAuthState,
-  IConvexClient,
+  FunctionCallArgs,
+  QueryArgsInput,
+  SkipToken,
+  UseAuth,
 } from './types.js';
 
 // Utilities

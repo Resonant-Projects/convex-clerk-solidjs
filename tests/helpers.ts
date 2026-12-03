@@ -1,61 +1,13 @@
-import type { ClerkAuth, AuthTokenFetcher } from '../src/types';
+import type { ClerkAuth } from '../src/clerk/types.js';
+
+export {
+  createMockAuthBridge,
+  createMockConvexClient,
+  createMockRouterAdapter,
+} from './harness/mockConvex.js';
 
 /**
- * Creates a mock ConvexClient that tracks setAuth/mutation/action calls.
- */
-export function createMockConvexClient() {
-  const calls: {
-    setAuth: Array<{
-      fetchToken: AuthTokenFetcher;
-      onChange: (v: boolean) => void;
-    }>;
-    mutation: Array<{ ref: any; args: any }>;
-    action: Array<{ ref: any; args: any }>;
-    query: Array<{ ref: any; args: any }>;
-    onUpdate: Array<{ ref: any; args: any; callback: (v: any) => void }>;
-  } = {
-    setAuth: [],
-    mutation: [],
-    action: [],
-    query: [],
-    onUpdate: [],
-  };
-
-  const client = {
-    setAuth(fetchToken: AuthTokenFetcher, onChange: (v: boolean) => void) {
-      calls.setAuth.push({ fetchToken, onChange });
-    },
-    clearAuth() {
-      // noop — ConvexClient may not expose this
-    },
-    mutation(ref: any, args: any) {
-      calls.mutation.push({ ref, args });
-      return Promise.resolve({ success: true });
-    },
-    action(ref: any, args: any) {
-      calls.action.push({ ref, args });
-      return Promise.resolve({ result: 'ok' });
-    },
-    query(ref: any, args: any) {
-      calls.query.push({ ref, args });
-      return Promise.resolve(undefined);
-    },
-    onUpdate(
-      ref: any,
-      args: any,
-      callback: (v: any) => void,
-      _errorCallback?: (e: any) => void,
-    ) {
-      calls.onUpdate.push({ ref, args, callback });
-      return () => {}; // unsubscribe
-    },
-  };
-
-  return { client: client as any, calls };
-}
-
-/**
- * Creates controllable mock Clerk auth signals.
+ * Create controllable mock Clerk auth values or signals.
  */
 export function createMockClerkAuth(
   overrides: Partial<ClerkAuth> = {},
@@ -64,6 +16,7 @@ export function createMockClerkAuth(
     isLoaded: true,
     isSignedIn: false,
     getToken: async () => 'mock-token',
+    userId: 'user_1',
     orgId: null,
     orgRole: null,
     ...overrides,
@@ -71,7 +24,7 @@ export function createMockClerkAuth(
 }
 
 /**
- * Creates a useAuth mock that returns the given auth state.
+ * Create a `useAuth` hook returning the provided `ClerkAuth` object.
  */
 export function createMockUseAuth(auth: ClerkAuth) {
   return () => auth;

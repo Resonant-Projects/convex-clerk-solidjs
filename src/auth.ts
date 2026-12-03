@@ -1,1 +1,1 @@
-export { useConvexAuth } from './provider.js';
+export { useConvexAuth } from './context.js';

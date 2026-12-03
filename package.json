@@ -1,7 +1,7 @@
 {
-  "name": "convex-clerk-solidjs",
-  "version": "0.1.1",
-  "description": "Clerk authentication integration for Convex in SolidJS applications",
+  "name": "@resonant-projects/convex-solidjs",
+  "version": "1.0.0",
+  "description": "Reactive Convex client integration for SolidJS with swappable authentication and route guards",
   "type": "module",
   "main": "./dist/index/index.js",
   "module": "./dist/index/index.js",
@@ -12,14 +12,29 @@
       "solid": "./dist/index/index.jsx",
       "import": "./dist/index/index.js"
     },
+    "./clerk": {
+      "types": "./dist/types/clerk/index.d.ts",
+      "solid": "./dist/clerk/index.jsx",
+      "import": "./dist/clerk/index.js"
+    },
+    "./workos": {
+      "types": "./dist/types/workos/index.d.ts",
+      "solid": "./dist/workos/index.jsx",
+      "import": "./dist/workos/index.js"
+    },
     "./guards": {
       "types": "./dist/types/guards/index.d.ts",
       "import": "./dist/guards/index.js"
+    },
+    "./guards/core": {
+      "types": "./dist/types/guards/core.d.ts",
+      "import": "./dist/guards/core/index.js"
     }
   },
   "files": [
     "dist",
     "README.md",
+    "MIGRATION.md",
     "LICENSE"
   ],
   "scripts": {
@@ -38,8 +53,10 @@
     "solidjs",
     "solid",
     "convex",
-    "clerk",
     "auth",
+    "clerk",
+    "workos",
+    "authkit",
     "authentication",
     "reactive"
   ],
@@ -51,11 +68,18 @@
   },
   "peerDependencies": {
     "solid-js": "^1.9.8",
-    "convex": ">=1.25.0",
+    "convex": ">=1.46.0",
     "@resonant-projects/clerk-solidjs": "^4.3.6",
+    "@workos-inc/authkit-js": "^0.20.0",
     "@solidjs/router": ">=0.16 <2"
   },
   "peerDependenciesMeta": {
+    "@resonant-projects/clerk-solidjs": {
+      "optional": true
+    },
+    "@workos-inc/authkit-js": {
+      "optional": true
+    },
     "@solidjs/router": {
       "optional": true
     }
@@ -68,13 +92,17 @@
     "@solidjs/router": "^1.0.3",
     "@solidjs/testing-library": "^0.8.10",
     "@types/bun": "^1.4.5",
+    "@workos-inc/authkit-js": "^0.20.5",
     "babel-preset-solid": "^1.9.19",
-    "convex": "^1.49.0",
+    "convex": "^1.51.0",
     "simple-git-hooks": "^2.14.0",
     "solid-js": "^1.9.20",
     "tsup": "^9.0.0",
     "tsup-preset-solid": "^2.2.0",
     "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "ws": "^8.23.1"
   },
   "simple-git-hooks": {
     "pre-commit": "if [ -f scripts/check-file-tokens.ts ]; then bun scripts/check-file-tokens.ts; fi",

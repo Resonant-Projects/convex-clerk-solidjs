@@ -1,80 +1,78 @@
-import { test, expect, describe } from 'bun:test';
-// Import types directly from the types file to avoid triggering @solidjs/router import
-import type { AuthGuardConfig, FeatureChecker } from '../src/guards/types';
+import { describe, expect, test } from 'bun:test';
+import type {
+  AccessChecker,
+  AuthGuardConfig,
+  FeatureChecker,
+  GuardRouterAdapter,
+  PermissionChecker,
+  RoleChecker,
+} from '../src/guards/types.js';
 
-describe('guards module structure', () => {
-  test('guard hooks are defined in useAuthGuard module', async () => {
-    const src = await Bun.file('./src/guards/useAuthGuard.ts').text();
-    expect(src).toContain('export function useAuthGuard');
-    expect(src).toContain('export function useRequireAuth');
-    expect(src).toContain('export function useRequireRole');
-    expect(src).toContain('export function useRequirePermission');
-    expect(src).toContain('export function useRequireFeature');
+describe('guards/core module isolation and type contracts', () => {
+  test('router-free core modules have zero @solidjs/router or Clerk imports', async () => {
+    const coreFiles = [
+      './src/guards/core.ts',
+      './src/guards/createAuthGuard.ts',
+      './src/guards/createAuthNavigation.ts',
+      './src/guards/redirect.ts',
+      './src/guards/types.ts',
+    ];
+    for (const file of coreFiles) {
+      const src = await Bun.file(file).text();
+      expect(src).not.toContain('@solidjs/router');
+      expect(src).not.toContain('@resonant-projects/clerk-solidjs');
+      expect(src).not.toContain('@workos-inc/authkit-js');
+    }
   });
 
-  test('useAuthNavigation is defined in its own module', async () => {
-    const src = await Bun.file('./src/guards/useAuthNavigation.ts').text();
-    expect(src).toContain('export function useAuthNavigation');
-    expect(src).toContain('navigateWithAuth');
-    expect(src).toContain('redirectAfterAuth');
-  });
-});
-
-describe('FeatureChecker type', () => {
-  test('FeatureChecker is a callable type', () => {
-    const checker: FeatureChecker = (features: string[]) => ({
+  test('unified AccessChecker type works for role, permission, and feature checks', () => {
+    const checker: AccessChecker = items => ({
       isLoading: false,
-      hasAccess: features.includes('basic'),
+      hasAccess: items.includes('pro'),
+      reason: items.includes('pro') ? undefined : 'Upgrade required',
+    });
+
+    const roleChecker: RoleChecker = checker;
+    const permissionChecker: PermissionChecker = checker;
+    const featureChecker: FeatureChecker = checker;
+
+    expect(roleChecker(['pro'])).toEqual({
+      isLoading: false,
+      hasAccess: true,
       reason: undefined,
     });
-
-    const result = checker(['basic', 'pro']);
-    expect(result.hasAccess).toBe(true);
-    expect(result.isLoading).toBe(false);
-  });
-
-  test('FeatureChecker can deny access with reason', () => {
-    const checker: FeatureChecker = (features: string[]) => ({
+    expect(permissionChecker(['admin'])).toEqual({
       isLoading: false,
       hasAccess: false,
-      reason: `Missing: ${features.join(', ')}`,
+      reason: 'Upgrade required',
     });
-
-    const result = checker(['pro_charts']);
-    expect(result.hasAccess).toBe(false);
-    expect(result.reason).toBe('Missing: pro_charts');
+    expect(featureChecker(['pro']).hasAccess).toBe(true);
   });
 
-  test('FeatureChecker can report loading state', () => {
-    const checker: FeatureChecker = () => ({
-      isLoading: true,
-      hasAccess: false,
-    });
+  test('AuthGuardConfig accepts backend rejection handler and custom useAuthState', () => {
+    const router: GuardRouterAdapter = {
+      navigate: () => {},
+      getCurrentPath: () => '/settings',
+    };
+    expect(router.getCurrentPath()).toBe('/settings');
 
-    const result = checker(['any']);
-    expect(result.isLoading).toBe(true);
-  });
-});
-
-describe('AuthGuardConfig type', () => {
-  test('AuthGuardConfig accepts all optional fields', () => {
     const config: AuthGuardConfig = {
       requireAuth: true,
+      useAuthState: () => ({
+        isLoading: false,
+        isAuthenticated: true,
+        isBackendRejected: false,
+      }),
       requireRoles: ['admin'],
-      requirePermissions: ['read:data'],
-      requireFeatures: ['pro_chart'],
+      roleChecker: () => ({ isLoading: false, hasAccess: true }),
+      requirePermissions: ['billing:write'],
+      permissionChecker: () => ({ isLoading: false, hasAccess: true }),
+      requireFeatures: ['pro'],
       featureChecker: () => ({ isLoading: false, hasAccess: true }),
-      redirectTo: '/login',
-      onUnauthorized: reason => console.log(reason),
+      onBackendRejected: () => {},
     };
 
-    expect(config.requireAuth).toBe(true);
     expect(config.requireRoles).toEqual(['admin']);
-    expect(config.requireFeatures).toEqual(['pro_chart']);
-  });
-
-  test('AuthGuardConfig works with empty config', () => {
-    const config: AuthGuardConfig = {};
-    expect(config.requireAuth).toBeUndefined();
+    expect(config.requirePermissions).toEqual(['billing:write']);
   });
 });
