@@ -1,47 +1,32 @@
-import { test, expect, describe } from 'bun:test';
-import { createRoot } from 'solid-js';
+import { describe, expect, test } from 'bun:test';
 import type { FunctionReference } from 'convex/server';
+import { createRoot } from 'solid-js';
+import { createQuery, createQueryWithStatus } from '../src/query.js';
 
-describe('createQuery', () => {
-  test('module exports createQuery function', async () => {
-    const mod = await import('../src/query');
-    expect(typeof mod.createQuery).toBe('function');
-  });
-
-  test('module exports createQueryWithStatus function', async () => {
-    const mod = await import('../src/query');
-    expect(typeof mod.createQueryWithStatus).toBe('function');
-  });
-
+describe('query module surface & provider check', () => {
   test('createQuery throws outside provider', () => {
     createRoot(dispose => {
-      const { createQuery } = require('../src/query');
       const mockRef = {
         _type: 'query',
       } as unknown as FunctionReference<'query'>;
 
-      expect(() => createQuery(mockRef)).toThrow();
+      expect(() => createQuery(mockRef)).toThrow(
+        /useConvexClient must be used/,
+      );
       dispose();
     });
   });
 
   test('createQueryWithStatus throws outside provider', () => {
     createRoot(dispose => {
-      const { createQueryWithStatus } = require('../src/query');
       const mockRef = {
         _type: 'query',
       } as unknown as FunctionReference<'query'>;
 
-      expect(() => createQueryWithStatus(mockRef)).toThrow();
+      expect(() => createQueryWithStatus(mockRef)).toThrow(
+        /useConvexClient must be used/,
+      );
       dispose();
     });
-  });
-});
-
-describe('QueryStatus interface', () => {
-  test('QueryStatus type is exported', async () => {
-    // Type-level check — if this compiles, the type is exported correctly
-    const mod = await import('../src/query');
-    expect(mod.createQueryWithStatus).toBeDefined();
   });
 });

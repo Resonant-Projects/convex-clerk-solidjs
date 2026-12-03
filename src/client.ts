@@ -1,1 +1,1 @@
-export { useConvexClient } from './provider.js';
+export { useConvexClient } from './context.js';
