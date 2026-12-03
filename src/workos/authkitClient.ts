@@ -274,7 +274,7 @@ export function createWorkOSAuthKitAdapter(
       return token;
     } catch (error) {
       if (isTerminalAuthKitError(error, runtimeCtors)) {
-        if (!disposed) {
+        if (!disposed && myEpoch === sessionEpoch) {
           clearSessionState();
         }
         return null;

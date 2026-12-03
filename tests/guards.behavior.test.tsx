@@ -380,6 +380,40 @@ describe('router-agnostic createAuthGuard + Backend Auth State', () => {
 
     dispose();
   });
+
+  test('normalizes trailing slash on redirect target and skips useConvexAuth when requireAuth is false', async () => {
+    const trailingSlashRouter = createMockRouterAdapter('/settings', '');
+    const disposeTrailing = createRoot(dispose => {
+      createAuthGuard(trailingSlashRouter.adapter, {
+        useAuthState: () => ({ isLoading: false, isAuthenticated: false }),
+        redirectTo: '/sign-in/',
+      });
+      return dispose;
+    });
+    expect(trailingSlashRouter.navigations).toEqual([
+      '/sign-in/?redirectTo=%2Fsettings',
+    ]);
+    trailingSlashRouter.setLocation('/sign-in', '?redirectTo=%2Fsettings');
+    await flush();
+    expect(trailingSlashRouter.navigations).toHaveLength(1);
+    disposeTrailing();
+
+    // Access-only guard outside <ConvexProvider> must not invoke useConvexAuth().
+    const featureRouter = createMockRouterAdapter('/beta', '');
+    const { result, dispose: disposeFeature } = createRoot(dispose => ({
+      result: createAuthGuard(featureRouter.adapter, {
+        requireAuth: false,
+        requireFeatures: ['beta'],
+        featureChecker: f => ({
+          isLoading: false,
+          hasAccess: f.includes('beta'),
+        }),
+      }),
+      dispose,
+    }));
+    expect(result.isAuthorized()).toBe(true);
+    disposeFeature();
+  });
 });
 
 describe('@solidjs/router thin guard hooks', () => {

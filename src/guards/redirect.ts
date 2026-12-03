@@ -32,7 +32,10 @@ export function extractPathname(path: string): string {
   const hashStart = path.indexOf('#');
   const withoutHash = hashStart >= 0 ? path.slice(0, hashStart) : path;
   const queryStart = withoutHash.indexOf('?');
-  return queryStart >= 0 ? withoutHash.slice(0, queryStart) : withoutHash;
+  const raw = queryStart >= 0 ? withoutHash.slice(0, queryStart) : withoutHash;
+  if (raw.length <= 1) return raw;
+  const trimmed = raw.replace(/\/+$/, '');
+  return trimmed.length > 0 ? trimmed : '/';
 }
 
 /**

@@ -9,7 +9,6 @@ import type {
 } from 'convex/server';
 import {
   type Accessor,
-  batch,
   createEffect,
   createMemo,
   createSignal,
@@ -155,17 +154,26 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
 ): PaginatedQueryResult<PaginatedQueryItem<Query>> {
   type Item = PaginatedQueryItem<Query>;
 
+  interface PublishedPaginatedState {
+    key: string;
+    results: Item[];
+    status: PaginationStatus | 'Skipped';
+    error: Error | null;
+  }
+
   const convex = useConvexClient();
-  const [results, setResults] = createSignal<Item[]>([]);
-  const [status, setStatus] = createSignal<PaginationStatus | 'Skipped'>(
-    'LoadingFirstPage',
-  );
-  const [error, setError] = createSignal<Error | null>(null);
+  const [published, setPublished] = createSignal<PublishedPaginatedState>({
+    key: '',
+    results: [],
+    status: 'LoadingFirstPage',
+    error: null,
+  });
 
   let generation = 0;
   let activeUnsubscribe: (() => void) | null = null;
   let activeLoadMore: LoadMoreOfPaginatedQuery | null = null;
   let activeLoadMoreGen = -1;
+  let activeLoadMoreKey: string | null = null;
   let isDisposed = false;
 
   const resolvedSpec = createMemo<
@@ -227,6 +235,7 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
     generation += 1;
     activeLoadMore = null;
     activeLoadMoreGen = -1;
+    activeLoadMoreKey = null;
     if (activeUnsubscribe) {
       const unsub = activeUnsubscribe;
       activeUnsubscribe = null;
@@ -241,18 +250,20 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
     const myGen = generation;
 
     if (spec.kind === 'error') {
-      batch(() => {
-        setResults(() => []);
-        setError(() => spec.error);
-        setStatus('LoadingFirstPage');
+      setPublished({
+        key: spec.key,
+        results: [],
+        status: 'LoadingFirstPage',
+        error: spec.error,
       });
       return;
     }
 
-    batch(() => {
-      setResults(() => []);
-      setError(null);
-      setStatus(spec.kind === 'skipped' ? 'Skipped' : 'LoadingFirstPage');
+    setPublished({
+      key: spec.key,
+      results: [],
+      status: spec.kind === 'skipped' ? 'Skipped' : 'LoadingFirstPage',
+      error: null,
     });
 
     if (spec.kind === 'skipped' || convex.disabled) {
@@ -261,11 +272,14 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
 
     const subscribePaginated = getPaginatedUpdater(convex);
     if (!subscribePaginated) {
-      setError(
-        new Error(
+      setPublished({
+        key: spec.key,
+        results: [],
+        status: 'LoadingFirstPage',
+        error: new Error(
           'createPaginatedQuery requires convex >= 1.46.0 with onPaginatedUpdate_experimental support.',
         ),
-      );
+      });
       return;
     }
 
@@ -276,14 +290,16 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
       const update = raw as RawPaginatedUpdate<Item> | undefined;
       if (!update) return;
       deliveredSync = true;
-      // Install loadMore before batch flushes status so synchronous reactive
+      // Install loadMore before signal update flushes status so synchronous reactive
       // effects observing `CanLoadMore` can invoke `loadMore()` immediately.
       activeLoadMore = update.loadMore;
       activeLoadMoreGen = myGen;
-      batch(() => {
-        setResults(() => update.results);
-        setStatus(update.status);
-        setError(null);
+      activeLoadMoreKey = spec.key;
+      setPublished({
+        key: spec.key,
+        results: update.results,
+        status: update.status,
+        error: null,
       });
     };
 
@@ -298,7 +314,11 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
         (err: Error) => {
           if (myGen !== generation || isDisposed) return;
           deliveredSync = true;
-          setError(() => toError(err));
+          setPublished(prev => ({
+            ...prev,
+            key: spec.key,
+            error: toError(err),
+          }));
         },
       );
 
@@ -312,13 +332,21 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
           }
         } catch (err) {
           if (myGen === generation && !isDisposed) {
-            setError(() => toError(err));
+            setPublished(prev => ({
+              ...prev,
+              key: spec.key,
+              error: toError(err),
+            }));
           }
         }
       }
     } catch (err) {
       if (myGen === generation && !isDisposed) {
-        setError(() => toError(err));
+        setPublished(prev => ({
+          ...prev,
+          key: spec.key,
+          error: toError(err),
+        }));
       }
     }
   };
@@ -340,23 +368,61 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
     cleanupSubscription();
   });
 
+  // Scope reads to the active resolvedSpec key so arg/option changes hide
+  // prior page data synchronously before createEffect re-subscribes.
+  const currentState = createMemo<PublishedPaginatedState>(() => {
+    const spec = resolvedSpec();
+    if (spec.kind === 'skipped') {
+      return { key: spec.key, results: [], status: 'Skipped', error: null };
+    }
+    if (spec.kind === 'error') {
+      return {
+        key: spec.key,
+        results: [],
+        status: 'LoadingFirstPage',
+        error: spec.error,
+      };
+    }
+    const pub = published();
+    if (pub.key !== spec.key) {
+      return {
+        key: spec.key,
+        results: [],
+        status: 'LoadingFirstPage',
+        error: null,
+      };
+    }
+    return pub;
+  });
+
   const loadMore: LoadMoreOfPaginatedQuery = numItems => {
-    if (isDisposed || !activeLoadMore || activeLoadMoreGen !== generation) {
+    const activeSpec = untrack(resolvedSpec);
+    if (
+      isDisposed ||
+      !activeLoadMore ||
+      activeLoadMoreGen !== generation ||
+      activeLoadMoreKey !== activeSpec.key ||
+      activeSpec.kind !== 'ready'
+    ) {
       return false;
     }
     try {
       return activeLoadMore(numItems);
     } catch (err) {
-      setError(() => toError(err));
+      setPublished(prev => ({ ...prev, error: toError(err) }));
       return false;
     }
   };
 
+  const results = () => currentState().results;
+  const status = () => currentState().status;
+  const error = () => currentState().error;
+
   const isLoading = createMemo(() => {
-    const current = status();
+    const state = currentState();
     return (
-      error() === null &&
-      (current === 'LoadingFirstPage' || current === 'LoadingMore')
+      state.error === null &&
+      (state.status === 'LoadingFirstPage' || state.status === 'LoadingMore')
     );
   });
   const isError = createMemo(() => error() !== null);

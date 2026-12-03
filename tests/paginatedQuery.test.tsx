@@ -413,6 +413,52 @@ describe('createPaginatedQuery', () => {
     dispose();
   });
 
+  test('hides previous results and blocks stale loadMore synchronously when reactive args change', async () => {
+    const { client, calls } = createMockConvexClient();
+    const [channel, setChannel] = createSignal('room-a');
+    let page!: ReturnType<typeof createPaginatedQuery<ListMessagesQuery>>;
+
+    const dispose = createRoot(dispose => {
+      <ConvexProvider client={client}>
+        {(() => {
+          page = createPaginatedQuery(
+            listMessagesRef,
+            () => ({ channel: channel() }),
+            { initialNumItems: 5 },
+          );
+          return null;
+        })()}
+      </ConvexProvider>;
+      return dispose;
+    });
+
+    calls.onPaginatedUpdate[0]!.emit(
+      [{ id: '1', body: 'room-a' }],
+      'CanLoadMore',
+    );
+    expect(page.results()).toEqual([{ id: '1', body: 'room-a' }]);
+
+    // Synchronously right after switching channel (before createEffect resets):
+    // previous results are hidden and loadMore refuses to target room-a!
+    setChannel('room-b');
+    expect(page.results()).toEqual([]);
+    expect(page.status()).toBe('LoadingFirstPage');
+    expect(page.loadMore(5)).toBe(false);
+    expect(calls.onPaginatedUpdate[0]!.loadMoreCalls).toEqual([]);
+
+    await flush();
+    expect(calls.onPaginatedUpdate).toHaveLength(2);
+    calls.onPaginatedUpdate[1]!.emit(
+      [{ id: '2', body: 'room-b' }],
+      'CanLoadMore',
+    );
+    expect(page.results()).toEqual([{ id: '2', body: 'room-b' }]);
+    expect(page.loadMore(5)).toBe(true);
+    expect(calls.onPaginatedUpdate[1]!.loadMoreCalls).toEqual([5]);
+
+    dispose();
+  });
+
   test('compile-time rejects non-paginated queries', () => {
     const { client } = createMockConvexClient();
     createRoot(dispose => {

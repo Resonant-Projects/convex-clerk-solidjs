@@ -75,18 +75,17 @@ export function createAuthGuard(
     onBackendRejected,
   } = config;
 
-  // Read auth inside a memo so both getter objects (useConvexAuth) and
-  // signal-returning hooks work under one setup owner.
-  const readAuth = createMemo(() => useAuthState());
+  // Read auth inside a memo only when auth is required so feature-only guards
+  // (`requireAuth: false`) can run outside <ConvexProvider>.
+  const readAuth = requireAuth ? createMemo(() => useAuthState()) : null;
 
   const authorizationStatus = createMemo<
     AuthorizationStatus,
     AuthorizationStatus | undefined
   >(
     () => {
-      const auth = readAuth();
-
-      if (requireAuth) {
+      if (requireAuth && readAuth) {
+        const auth = readAuth();
         if (auth.isLoading) {
           return { status: 'loading', reason: 'Auth not loaded' };
         }

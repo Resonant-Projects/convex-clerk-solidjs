@@ -1,7 +1,6 @@
 import type { FunctionArgs, FunctionReturnType } from 'convex/server';
 import {
   type Accessor,
-  batch,
   createEffect,
   createMemo,
   createSignal,
@@ -89,11 +88,21 @@ function createQuerySubscription<Query extends AnyQueryReference>(
     { equals: (a, b) => a.key === b.key },
   );
 
-  const [data, setData] = createSignal<FunctionReturnType<Query> | undefined>(
-    undefined,
-  );
-  const [error, setError] = createSignal<Error | null>(null);
-  const [status, setStatus] = createSignal<QueryLifecycleStatus>('loading');
+  interface PublishedQueryState<T> {
+    key: string;
+    data: T | undefined;
+    error: Error | null;
+    status: QueryLifecycleStatus;
+  }
+
+  const [published, setPublished] = createSignal<
+    PublishedQueryState<FunctionReturnType<Query>>
+  >({
+    key: '',
+    data: undefined,
+    error: null,
+    status: 'loading',
+  });
 
   let generation = 0;
   let activeUnsubscribe: (() => void) | null = null;
@@ -112,18 +121,20 @@ function createQuerySubscription<Query extends AnyQueryReference>(
     const myGen = generation;
 
     if (spec.kind === 'error') {
-      batch(() => {
-        setData(() => undefined);
-        setError(() => spec.error);
-        setStatus('error');
+      setPublished({
+        key: spec.key,
+        data: undefined,
+        error: spec.error,
+        status: 'error',
       });
       return;
     }
 
-    batch(() => {
-      setData(() => undefined);
-      setError(null);
-      setStatus(spec.kind === 'skipped' ? 'skipped' : 'loading');
+    setPublished({
+      key: spec.key,
+      data: undefined,
+      error: null,
+      status: spec.kind === 'skipped' ? 'skipped' : 'loading',
     });
 
     // Intentional SSR behavior: disabled clients remain in 'loading' (or 'skipped'
@@ -141,19 +152,22 @@ function createQuerySubscription<Query extends AnyQueryReference>(
         (result: FunctionReturnType<Query>) => {
           if (myGen !== generation) return;
           deliveredSync = true;
-          batch(() => {
-            setData(() => result);
-            setError(null);
-            setStatus('success');
+          setPublished({
+            key: spec.key,
+            data: result,
+            error: null,
+            status: 'success',
           });
         },
         (err: Error) => {
           if (myGen !== generation) return;
           deliveredSync = true;
-          batch(() => {
-            setError(() => toError(err));
-            setStatus('error');
-          });
+          setPublished(prev => ({
+            key: spec.key,
+            data: prev.key === spec.key ? prev.data : undefined,
+            error: toError(err),
+            status: 'error',
+          }));
         },
       );
 
@@ -162,19 +176,22 @@ function createQuerySubscription<Query extends AnyQueryReference>(
       if (!deliveredSync && myGen === generation) {
         const cached = unsubscribe.getCurrentValue();
         if (cached !== undefined && myGen === generation) {
-          batch(() => {
-            setData(() => cached);
-            setError(null);
-            setStatus('success');
+          setPublished({
+            key: spec.key,
+            data: cached,
+            error: null,
+            status: 'success',
           });
         }
       }
     } catch (err) {
       if (myGen === generation) {
-        batch(() => {
-          setError(() => toError(err));
-          setStatus('error');
-        });
+        setPublished(prev => ({
+          key: spec.key,
+          data: prev.key === spec.key ? prev.data : undefined,
+          error: toError(err),
+          status: 'error',
+        }));
       }
     }
   };
@@ -198,7 +215,35 @@ function createQuerySubscription<Query extends AnyQueryReference>(
     cleanupSubscription();
   });
 
-  return { data, error, status };
+  // Scope reads to the active resolvedSpec key so consumers switching args
+  // never observe the prior spec's data/status before createEffect resets it.
+  const currentState = createMemo<
+    PublishedQueryState<FunctionReturnType<Query>>
+  >(() => {
+    const spec = resolvedSpec();
+    if (spec.kind === 'skipped') {
+      return { key: spec.key, data: undefined, error: null, status: 'skipped' };
+    }
+    if (spec.kind === 'error') {
+      return {
+        key: spec.key,
+        data: undefined,
+        error: spec.error,
+        status: 'error',
+      };
+    }
+    const pub = published();
+    if (pub.key !== spec.key) {
+      return { key: spec.key, data: undefined, error: null, status: 'loading' };
+    }
+    return pub;
+  });
+
+  return {
+    data: () => currentState().data,
+    error: () => currentState().error,
+    status: () => currentState().status,
+  };
 }
 
 /**

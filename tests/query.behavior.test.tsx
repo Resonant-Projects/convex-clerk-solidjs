@@ -425,6 +425,48 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
     dispose();
   });
 
+  test('hides previous record data synchronously as soon as reactive args change', async () => {
+    const { client, calls } = createMockConvexClient();
+    const [recordId, setRecordId] = createSignal('rec-a');
+    let queryStatus!: ReturnType<typeof createQueryWithStatus<GetItemQuery>>;
+    let readValue!: () => string | null | undefined;
+
+    const dispose = createRoot(dispose => {
+      <ConvexProvider client={client}>
+        {(() => {
+          queryStatus = createQueryWithStatus(getItemRef, () => ({
+            id: recordId(),
+          }));
+          readValue = createQuery(getItemRef, () => ({ id: recordId() }));
+          return null;
+        })()}
+      </ConvexProvider>;
+      return dispose;
+    });
+
+    calls.onUpdate[0]!.emit('record-A');
+    calls.onUpdate[1]!.emit('record-A');
+    expect(queryStatus.data()).toBe('record-A');
+    expect(queryStatus.status()).toBe('success');
+    expect(readValue()).toBe('record-A');
+
+    // Synchronously right after updating signal (BEFORE any flush / effect rerun):
+    // previous record A must immediately be hidden while B loads!
+    setRecordId('rec-b');
+    expect(queryStatus.data()).toBeUndefined();
+    expect(queryStatus.status()).toBe('loading');
+    expect(readValue()).toBeUndefined();
+
+    await flush();
+    expect(calls.onUpdate).toHaveLength(4);
+    calls.onUpdate[2]!.emit('record-B');
+    calls.onUpdate[3]!.emit('record-B');
+    expect(queryStatus.data()).toBe('record-B');
+    expect(readValue()).toBe('record-B');
+
+    dispose();
+  });
+
   test('compile-time enforcement requires args when query declares required args', () => {
     const { client } = createMockConvexClient();
     createRoot(dispose => {
