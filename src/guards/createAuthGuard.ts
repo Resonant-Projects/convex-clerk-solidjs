@@ -1,5 +1,6 @@
 import { createEffect, createMemo } from 'solid-js';
 import { useConvexAuth } from '../index.js';
+import { appendRedirectParam, extractPathname } from './redirect.js';
 import type {
   AccessChecker,
   AuthGuardConfig,
@@ -152,16 +153,26 @@ export function createAuthGuard(
     }
 
     if (status.status === 'unauthorized') {
-      if (key !== lastDispatchedKey) {
-        lastDispatchedKey = key;
+      const currentPath = router.getCurrentPath();
+      const currentPathname = extractPathname(currentPath);
+      const redirectPathname = redirectTo ? extractPathname(redirectTo) : null;
+      // Already on the redirect destination (e.g. /sign-in): skip redirecting and
+      // clear lastDispatchedKey so navigating back to a protected route redirects again.
+      if (redirectPathname && currentPathname === redirectPathname) {
+        lastDispatchedKey = null;
+        return;
+      }
+
+      const pathKey = `${key}:${currentPath}`;
+      if (pathKey !== lastDispatchedKey) {
+        lastDispatchedKey = pathKey;
         onUnauthorized?.(status.reason);
-        if (redirectTo) {
-          if (redirectTo === '/sign-in' || redirectTo.startsWith('/sign-in')) {
-            const currentPath = router.getCurrentPath();
-            const separator = redirectTo.includes('?') ? '&' : '?';
-            router.navigate(
-              `${redirectTo}${separator}redirectTo=${encodeURIComponent(currentPath)}`,
-            );
+        if (redirectTo && redirectPathname) {
+          if (
+            redirectPathname === '/sign-in' ||
+            redirectPathname.startsWith('/sign-in')
+          ) {
+            router.navigate(appendRedirectParam(redirectTo, currentPath));
           } else {
             router.navigate(redirectTo);
           }

@@ -347,6 +347,72 @@ describe('createPaginatedQuery', () => {
     dispose();
   });
 
+  test('surfaces dependent args and options getter errors through error() and binds cached loadMore to new subscription', async () => {
+    const { client, calls } = createMockConvexClient();
+    const [shouldThrowArgs, setShouldThrowArgs] = createSignal(false);
+    const [shouldThrowOpts, setShouldThrowOpts] = createSignal(false);
+    const [active, setActive] = createSignal(true);
+    let page!: ReturnType<typeof createPaginatedQuery<ListMessagesQuery>>;
+
+    const dispose = createRoot(dispose => {
+      <ConvexProvider client={client}>
+        {(() => {
+          page = createPaginatedQuery(
+            listMessagesRef,
+            () => {
+              if (!active()) return 'skip';
+              if (shouldThrowArgs()) {
+                throw new Error('upstream query failed');
+              }
+              return { channel: 'general' };
+            },
+            () => {
+              if (shouldThrowOpts()) {
+                throw new Error('bad options accessor');
+              }
+              return { initialNumItems: 10 };
+            },
+          );
+          return null;
+        })()}
+      </ConvexProvider>;
+      return dispose;
+    });
+
+    expect(calls.onPaginatedUpdate).toHaveLength(1);
+    calls.onPaginatedUpdate[0]!.emit([{ id: '1', body: 'hi' }], 'CanLoadMore');
+    expect(page.results()).toEqual([{ id: '1', body: 'hi' }]);
+
+    // Args getter throws -> publishes via error() and recovers when cleared.
+    setShouldThrowArgs(true);
+    await flush();
+    expect(page.isError()).toBe(true);
+    expect(page.error()?.message).toBe('upstream query failed');
+    setShouldThrowArgs(false);
+    await flush();
+    expect(calls.onPaginatedUpdate).toHaveLength(2);
+    // Subscription 2 reads cached payload from Subscription 1; loadMore must bind to Subscription 2!
+    expect(page.results()).toEqual([{ id: '1', body: 'hi' }]);
+    expect(page.status()).toBe('CanLoadMore');
+    expect(calls.onPaginatedUpdate[0]!.unsubscribed).toBe(true);
+    expect(calls.onPaginatedUpdate[1]!.unsubscribed).toBe(false);
+    expect(page.loadMore(5)).toBe(true);
+    expect(calls.onPaginatedUpdate[1]!.loadMoreCalls).toEqual([5]);
+
+    // Options getter throws -> publishes via error() and recovers.
+    setShouldThrowOpts(true);
+    await flush();
+    expect(page.isError()).toBe(true);
+    expect(page.error()?.message).toBe('bad options accessor');
+    setShouldThrowOpts(false);
+    setActive(false);
+    await flush();
+    expect(page.isSkipped()).toBe(true);
+    expect(page.isError()).toBe(false);
+
+    dispose();
+  });
+
   test('compile-time rejects non-paginated queries', () => {
     const { client } = createMockConvexClient();
     createRoot(dispose => {

@@ -4,6 +4,7 @@ import type {
   ConvexClient,
   PaginationStatus,
 } from 'convex/browser';
+import { getFunctionName } from 'convex/server';
 import { createSignal } from 'solid-js';
 import type { AuthBridgeState } from '../../src/types.js';
 
@@ -62,7 +63,10 @@ export function createMockConvexClient(options: MockConvexOptions = {}) {
   };
 
   const cachedValues = new Map<string, { value?: any; error?: Error }>();
-  const cachedPaginated = new Map<string, { value?: any; error?: Error }>();
+  const cachedPaginated = new Map<
+    string,
+    { results?: any[]; status?: PaginationStatus; error?: Error }
+  >();
   const connectionListeners = new Set<(state: ConnectionState) => void>();
 
   const calls: {
@@ -84,8 +88,26 @@ export function createMockConvexClient(options: MockConvexOptions = {}) {
     onPaginatedUpdate: [],
   };
 
+  const fallbackRefIds = new WeakMap<object, number>();
+  let nextFallbackRefId = 1;
+  const getRefKey = (ref: any): string => {
+    try {
+      return getFunctionName(ref);
+    } catch {
+      if (ref && typeof ref === 'object') {
+        let id = fallbackRefIds.get(ref);
+        if (!id) {
+          id = nextFallbackRefId++;
+          fallbackRefIds.set(ref, id);
+        }
+        return `ref#${id}`;
+      }
+      return String(ref);
+    }
+  };
+
   const keyFor = (ref: any, args: any) =>
-    `${JSON.stringify(ref)}::${JSON.stringify(args, (_k, v) =>
+    `${getRefKey(ref)}::${JSON.stringify(args, (_k, v) =>
       typeof v === 'bigint' ? `${v.toString()}n` : v,
     )}`;
 
@@ -215,6 +237,22 @@ export function createMockConvexClient(options: MockConvexOptions = {}) {
         });
       }
       const key = keyFor(ref, { args, pagOpts });
+      const buildPaginatedPayload = (
+        subRef: MockPaginatedSubscription,
+        results: any[],
+        status: PaginationStatus,
+      ) => ({
+        results,
+        status,
+        loadMore: (numItems: number) => {
+          if (subRef.unsubscribed || status !== 'CanLoadMore') {
+            return false;
+          }
+          subRef.loadMoreCalls.push(numItems);
+          return true;
+        },
+      });
+
       const sub: MockPaginatedSubscription = {
         ref,
         args,
@@ -224,19 +262,8 @@ export function createMockConvexClient(options: MockConvexOptions = {}) {
         unsubscribed: false,
         loadMoreCalls: [],
         emit(results: any[], status: PaginationStatus) {
-          const payload = {
-            results,
-            status,
-            loadMore: (numItems: number) => {
-              if (sub.unsubscribed || status !== 'CanLoadMore') {
-                return false;
-              }
-              sub.loadMoreCalls.push(numItems);
-              return true;
-            },
-          };
-          cachedPaginated.set(key, { value: payload });
-          callback(payload);
+          cachedPaginated.set(key, { results, status });
+          callback(buildPaginatedPayload(sub, results, status));
         },
         emitError(error: Error) {
           cachedPaginated.set(key, { error });
@@ -258,7 +285,11 @@ export function createMockConvexClient(options: MockConvexOptions = {}) {
           const cached = cachedPaginated.get(key);
           if (!cached) return undefined;
           if (cached.error) throw cached.error;
-          return cached.value;
+          return buildPaginatedPayload(
+            sub,
+            cached.results ?? [],
+            cached.status!,
+          );
         },
       });
     };
@@ -280,12 +311,7 @@ export function createMockConvexClient(options: MockConvexOptions = {}) {
       results: any[],
       status: PaginationStatus,
     ) {
-      const payload = {
-        results,
-        status,
-        loadMore: () => status === 'CanLoadMore',
-      };
-      cachedPaginated.set(keyFor(ref, { args, pagOpts }), { value: payload });
+      cachedPaginated.set(keyFor(ref, { args, pagOpts }), { results, status });
     },
     setCachedPaginatedError(
       ref: any,
@@ -356,8 +382,8 @@ export function createMockRouterAdapter(
   initialPathname = '/admin',
   initialSearch = '?tab=1',
 ) {
-  let pathname = initialPathname;
-  let search = initialSearch;
+  const [pathname, setPathname] = createSignal(initialPathname);
+  const [search, setSearch] = createSignal(initialSearch);
   const navigations: string[] = [];
 
   return {
@@ -366,16 +392,16 @@ export function createMockRouterAdapter(
         navigations.push(to);
       },
       getCurrentPath() {
-        return pathname + search;
+        return pathname() + search();
       },
       getSearch() {
-        return search;
+        return search();
       },
     },
     navigations,
     setLocation(nextPathname: string, nextSearch = '') {
-      pathname = nextPathname;
-      search = nextSearch;
+      setPathname(nextPathname);
+      setSearch(nextSearch);
     },
   };
 }

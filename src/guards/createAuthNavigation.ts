@@ -1,6 +1,6 @@
 import { type Accessor, createMemo } from 'solid-js';
 import { useConvexAuth } from '../index.js';
-import { toSafeRedirectPath } from './redirect.js';
+import { appendRedirectParam, toSafeRedirectPath } from './redirect.js';
 import type { GuardAuthState, GuardRouterAdapter } from './types.js';
 
 /**
@@ -21,8 +21,10 @@ function extractSearchString(router: GuardRouterAdapter): string {
     return router.getSearch();
   }
   const current = router.getCurrentPath();
-  const queryStart = current.indexOf('?');
-  return queryStart >= 0 ? current.slice(queryStart) : '';
+  const hashStart = current.indexOf('#');
+  const withoutHash = hashStart >= 0 ? current.slice(0, hashStart) : current;
+  const queryStart = withoutHash.indexOf('?');
+  return queryStart >= 0 ? withoutHash.slice(queryStart) : '';
 }
 
 /**
@@ -53,10 +55,7 @@ export function createAuthNavigation(
       !auth.isBackendRejected &&
       !auth.isAuthenticated
     ) {
-      const separator = signInPath.includes('?') ? '&' : '?';
-      router.navigate(
-        `${signInPath}${separator}redirectTo=${encodeURIComponent(path)}`,
-      );
+      router.navigate(appendRedirectParam(signInPath, path));
       return;
     }
     router.navigate(path);

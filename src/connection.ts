@@ -28,9 +28,9 @@ export function createConnectionState(): Accessor<ConnectionState> {
     typeof convex.connectionState !== 'function' ||
     typeof convex.subscribeToConnectionState !== 'function'
   ) {
-    const [disabledState] = createSignal<ConnectionState>(
-      DISABLED_CONNECTION_STATE,
-    );
+    const [disabledState] = createSignal<ConnectionState>({
+      ...DISABLED_CONNECTION_STATE,
+    });
     return disabledState;
   }
 

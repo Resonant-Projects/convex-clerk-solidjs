@@ -173,42 +173,51 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
     ResolvedPaginatedSpec<PaginatedQueryArgs<Query>> | undefined
   >(
     () => {
-      const evaluatedArgs =
-        typeof args === 'function'
-          ? (args as Accessor<PaginatedQueryArgs<Query> | SkipToken>)()
-          : args;
+      try {
+        const evaluatedArgs =
+          typeof args === 'function'
+            ? (args as Accessor<PaginatedQueryArgs<Query> | SkipToken>)()
+            : args;
 
-      if (evaluatedArgs === 'skip') {
-        return { kind: 'skipped', key: 'skip' };
-      }
+        if (evaluatedArgs === 'skip') {
+          return { kind: 'skipped', key: 'skip' };
+        }
 
-      const evaluatedOptions =
-        typeof options === 'function' ? options() : options;
+        const evaluatedOptions =
+          typeof options === 'function' ? options() : options;
 
-      const stripped = stripPaginationOpts(
-        (evaluatedArgs ?? {}) as Record<string, unknown>,
-      ) as PaginatedQueryArgs<Query>;
+        const stripped = stripPaginationOpts(
+          (evaluatedArgs ?? {}) as Record<string, unknown>,
+        ) as PaginatedQueryArgs<Query>;
 
-      const serialized = serializeConvexKey(
-        stripped as Record<string, unknown>,
-        {
+        const serialized = serializeConvexKey(
+          stripped as Record<string, unknown>,
+          {
+            initialNumItems: evaluatedOptions.initialNumItems,
+          },
+        );
+        if (!serialized.ok) {
+          return {
+            kind: 'error',
+            error: serialized.error,
+            key: errorSpecKey(serialized.error),
+          };
+        }
+
+        return {
+          kind: 'ready',
+          args: stripped,
           initialNumItems: evaluatedOptions.initialNumItems,
-        },
-      );
-      if (!serialized.ok) {
+          key: serialized.key,
+        };
+      } catch (err) {
+        const error = toError(err);
         return {
           kind: 'error',
-          error: serialized.error,
-          key: errorSpecKey(serialized.error),
+          error,
+          key: errorSpecKey(error),
         };
       }
-
-      return {
-        kind: 'ready',
-        args: stripped,
-        initialNumItems: evaluatedOptions.initialNumItems,
-        key: serialized.key,
-      };
     },
     undefined,
     { equals: (a, b) => a.key === b.key },

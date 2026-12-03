@@ -47,32 +47,43 @@ function createQuerySubscription<Query extends AnyQueryReference>(
     ResolvedQuerySpec<FunctionArgs<Query>> | undefined
   >(
     () => {
-      const evaluated =
-        typeof rawArgs === 'function'
-          ? (rawArgs as Accessor<FunctionArgs<Query> | SkipToken | undefined>)()
-          : rawArgs;
+      try {
+        const evaluated =
+          typeof rawArgs === 'function'
+            ? (
+                rawArgs as Accessor<FunctionArgs<Query> | SkipToken | undefined>
+              )()
+            : rawArgs;
 
-      if (evaluated === 'skip') {
-        return { kind: 'skipped', key: 'skip' };
-      }
+        if (evaluated === 'skip') {
+          return { kind: 'skipped', key: 'skip' };
+        }
 
-      const normalized = (evaluated ?? {}) as FunctionArgs<Query>;
-      const serialized = serializeConvexKey(
-        normalized as Record<string, unknown>,
-      );
-      if (!serialized.ok) {
+        const normalized = (evaluated ?? {}) as FunctionArgs<Query>;
+        const serialized = serializeConvexKey(
+          normalized as Record<string, unknown>,
+        );
+        if (!serialized.ok) {
+          return {
+            kind: 'error',
+            error: serialized.error,
+            key: errorSpecKey(serialized.error),
+          };
+        }
+
+        return {
+          kind: 'ready',
+          args: normalized,
+          key: serialized.key,
+        };
+      } catch (err) {
+        const error = toError(err);
         return {
           kind: 'error',
-          error: serialized.error,
-          key: errorSpecKey(serialized.error),
+          error,
+          key: errorSpecKey(error),
         };
       }
-
-      return {
-        kind: 'ready',
-        args: normalized,
-        key: serialized.key,
-      };
     },
     undefined,
     { equals: (a, b) => a.key === b.key },
@@ -115,6 +126,8 @@ function createQuerySubscription<Query extends AnyQueryReference>(
       setStatus(spec.kind === 'skipped' ? 'skipped' : 'loading');
     });
 
+    // Intentional SSR behavior: disabled clients remain in 'loading' (or 'skipped'
+    // for explicit skip) rather than transitioning to error, matching onUpdate's no-op.
     if (spec.kind === 'skipped' || convex.disabled) {
       return;
     }

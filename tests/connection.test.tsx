@@ -80,4 +80,27 @@ describe('createConnectionState', () => {
     });
     dispose();
   });
+
+  test('gives each disabled hook an independent ConnectionState snapshot copy', () => {
+    const ssrHarness = createMockConvexClient({ disabled: true });
+    let firstState!: () => ConnectionState;
+    let secondState!: () => ConnectionState;
+
+    const dispose = createRoot(dispose => {
+      <ConvexProvider client={ssrHarness.client}>
+        {(() => {
+          firstState = createConnectionState();
+          secondState = createConnectionState();
+          return null;
+        })()}
+      </ConvexProvider>;
+      return dispose;
+    });
+
+    firstState().isWebSocketConnected = true;
+    firstState().connectionCount = 99;
+    expect(secondState().isWebSocketConnected).toBe(false);
+    expect(secondState().connectionCount).toBe(0);
+    dispose();
+  });
 });

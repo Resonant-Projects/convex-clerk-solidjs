@@ -17,17 +17,14 @@ export interface WorkOSUser {
 
 /**
  * Structural reactive WorkOS AuthKit session contract accepted by
- * `<ConvexProviderWithAuthKit>`. Accepts raw values or SolidJS accessors.
+ * `<ConvexProviderWithAuthKit>`. Fields must be reactive SolidJS `Accessor`s
+ * so session transitions propagate without stale initial snapshots.
  */
 export interface WorkOSAuth {
-  isLoading: boolean | Accessor<boolean>;
-  user: WorkOSUser | null | undefined | Accessor<WorkOSUser | null | undefined>;
-  organizationId?:
-    | string
-    | null
-    | undefined
-    | Accessor<string | null | undefined>;
-  role?: string | null | undefined | Accessor<string | null | undefined>;
+  isLoading: Accessor<boolean>;
+  user: Accessor<WorkOSUser | null | undefined>;
+  organizationId?: Accessor<string | null | undefined>;
+  role?: Accessor<string | null | undefined>;
   getAccessToken: (options?: {
     forceRefresh?: boolean;
   }) => Promise<string | null>;

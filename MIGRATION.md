@@ -42,10 +42,12 @@ import { createClerkGuardCheckers } from '@resonant-projects/convex-solidjs/cler
 import { useAuthGuard, useRequireRole } from '@resonant-projects/convex-solidjs/guards';
 
 const clerk = useAuth();
-const { roleChecker, permissionChecker } = createClerkGuardCheckers(clerk);
+const { roleChecker } = createClerkGuardCheckers(clerk);
 
+// Use either useAuthGuard(...) or convenience helpers like useRequireRole(...) per route — not both on the same route:
 useAuthGuard({ requireRoles: ['org:admin'], roleChecker });
-useRequireRole('org:admin', roleChecker);
+// Or equivalently:
+// useRequireRole('org:admin', roleChecker);
 ```
 
 - **No Redirect Loop on Backend Rejection**: When `isBackendRejected` is true, `useAuthGuard` enters `status: 'backend_rejected'` and invokes `onBackendRejected` instead of bouncing to `/sign-in`.

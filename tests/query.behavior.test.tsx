@@ -336,6 +336,95 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
     dispose();
   });
 
+  test('dependent createQueryWithStatus catches throwing upstream createQuery errors and recovers', async () => {
+    const { client, calls } = createMockConvexClient();
+    const { makeFunctionReference } = await import('convex/server');
+    const userRef = makeFunctionReference<'query'>('users:current') as any;
+    const postsRef = makeFunctionReference<
+      'query',
+      { userId: string },
+      string[]
+    >('posts:byUser') as any;
+
+    let postsStatus!: ReturnType<typeof createQueryWithStatus<typeof postsRef>>;
+    const boundaryErrors: unknown[] = [];
+
+    const Reader = () => {
+      const user = createQuery(userRef);
+      postsStatus = createQueryWithStatus(postsRef, () => {
+        const u = user() as { id: string } | undefined;
+        return u ? { userId: u.id } : 'skip';
+      });
+      return null;
+    };
+
+    const dispose = createRoot(dispose => {
+      <ConvexProvider client={client}>
+        <ErrorBoundary
+          fallback={err => {
+            boundaryErrors.push(err);
+            return null;
+          }}
+        >
+          <Reader />
+        </ErrorBoundary>
+      </ConvexProvider>;
+      return dispose;
+    });
+
+    expect(postsStatus.isSkipped()).toBe(true);
+    expect(calls.onUpdate).toHaveLength(1);
+
+    // Upstream user query errors -> dependent status reports error without tripping ErrorBoundary.
+    calls.onUpdate[0]!.emitError(new Error('upstream user failed'));
+    await flush();
+    expect(boundaryErrors).toEqual([]);
+    expect(postsStatus.status()).toBe('error');
+    expect(postsStatus.isError()).toBe(true);
+    expect(postsStatus.error()?.message).toBe('upstream user failed');
+
+    // Upstream user recovers -> dependent query subscribes and resolves.
+    calls.onUpdate[0]!.emit({ id: 'u1' });
+    await flush();
+    expect(calls.onUpdate).toHaveLength(2);
+    expect(calls.onUpdate[1]!.args).toEqual({ userId: 'u1' });
+    calls.onUpdate[1]!.emit(['post-1']);
+    expect(postsStatus.status()).toBe('success');
+    expect(postsStatus.data()).toEqual(['post-1']);
+
+    dispose();
+  });
+
+  test('mock harness isolates cache entries across distinct query references with equal args', async () => {
+    const harness = createMockConvexClient();
+    const { makeFunctionReference } = await import('convex/server');
+    const q1 = makeFunctionReference<'query', Record<string, never>, string>(
+      'items:first',
+    );
+    const q2 = makeFunctionReference<'query', Record<string, never>, string>(
+      'items:second',
+    );
+    harness.setCachedQueryResult(q1, {}, 'from-first');
+
+    let val1!: () => string | undefined;
+    let val2!: () => string | undefined;
+
+    const dispose = createRoot(dispose => {
+      <ConvexProvider client={harness.client}>
+        {(() => {
+          val1 = createQuery(q1);
+          val2 = createQuery(q2);
+          return null;
+        })()}
+      </ConvexProvider>;
+      return dispose;
+    });
+
+    expect(val1()).toBe('from-first');
+    expect(val2()).toBeUndefined();
+    dispose();
+  });
+
   test('compile-time enforcement requires args when query declares required args', () => {
     const { client } = createMockConvexClient();
     createRoot(dispose => {

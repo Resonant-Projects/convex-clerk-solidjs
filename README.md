@@ -18,7 +18,7 @@ Install optional peer dependencies only for the subpaths you use:
 |---|---|---|---|
 | `@resonant-projects/convex-solidjs` | Auth-free core (`ConvexProvider`, `ConvexProviderWithAuth`, data hooks, auth control flow) | None (requires `solid-js ^1.9.8`, `convex >=1.46.0`) | Solid 1.x (`v1.x`) |
 | `@resonant-projects/convex-solidjs/clerk` | Clerk **Auth Adapter** & `createClerkGuardCheckers` | `@resonant-projects/clerk-solidjs ^4.3.6` | Solid 1.x (`v1.x`) |
-| `@resonant-projects/convex-solidjs/workos` | WorkOS AuthKit **Auth Adapter** & `createWorkOSAuthKitAdapter` | `@workos-inc/authkit-js ^0.20.0` | Solid 1.x (`v1.x`) |
+| `@resonant-projects/convex-solidjs/workos` | WorkOS AuthKit **Auth Adapter** & `createWorkOSAuthKitAdapter` | `@workos-inc/authkit-js ^0.20.2` | Solid 1.x (`v1.x`) |
 | `@resonant-projects/convex-solidjs/guards` | **Route Guards** & navigation wired to `@solidjs/router` | `@solidjs/router >=0.16 <2` | Solid 1.x (`v1.x`) |
 | `@resonant-projects/convex-solidjs/guards/core` | Router-agnostic `createAuthGuard` & `createAuthNavigation` | None | Solid 1.x (`v1.x`) |
 | `@resonant-projects/convex-solidjs/convex-auth` | Native Convex Auth 2.0 bindings over `@convex-dev/auth/browser` | `@convex-dev/auth ^2.0.0` | Planned Phase 2 |
@@ -54,12 +54,27 @@ function TaskList() {
 ### 2. Clerk (`./clerk`)
 
 ```tsx
+import { Show } from 'solid-js';
 import { ConvexClient } from 'convex/browser';
 import { ClerkProvider, useAuth } from '@resonant-projects/clerk-solidjs';
-import { Authenticated, AuthLoading, Unauthenticated } from '@resonant-projects/convex-solidjs';
+import {
+  Authenticated,
+  AuthLoading,
+  Unauthenticated,
+  useConvexAuth,
+} from '@resonant-projects/convex-solidjs';
 import { ConvexProviderWithClerk } from '@resonant-projects/convex-solidjs/clerk';
 
 const convex = new ConvexClient(import.meta.env.VITE_CONVEX_URL);
+
+function SignedOutOrRejected() {
+  const auth = useConvexAuth();
+  return (
+    <Show when={!auth.isBackendRejected} fallback={<p>Session verification failed. Please retry.</p>}>
+      <p>Please sign in.</p>
+    </Show>
+  );
+}
 
 function App() {
   return (
@@ -69,7 +84,7 @@ function App() {
           <p>Verifying session...</p>
         </AuthLoading>
         <Unauthenticated>
-          <p>Please sign in.</p>
+          <SignedOutOrRejected />
         </Unauthenticated>
         <Authenticated>
           <Dashboard />
@@ -85,8 +100,14 @@ Configure Clerk with a JWT template named **`convex`** and add your Clerk Fronte
 ### 3. WorkOS AuthKit (`./workos`)
 
 ```tsx
+import { Show } from 'solid-js';
 import { ConvexClient } from 'convex/browser';
-import { AuthLoading, Authenticated } from '@resonant-projects/convex-solidjs';
+import {
+  AuthLoading,
+  Authenticated,
+  Unauthenticated,
+  useConvexAuth,
+} from '@resonant-projects/convex-solidjs';
 import {
   ConvexProviderWithAuthKit,
   createWorkOSAuthKitAdapter,
@@ -97,12 +118,29 @@ const authkit = createWorkOSAuthKitAdapter({
   clientId: import.meta.env.VITE_WORKOS_CLIENT_ID,
 });
 
+function WorkOSSignedOut() {
+  const auth = useConvexAuth();
+  return (
+    <Show
+      when={!auth.isBackendRejected}
+      fallback={<p>Session verification failed. Please retry.</p>}
+    >
+      <button type="button" onClick={() => void authkit.client()?.signIn()}>
+        Sign in with WorkOS
+      </button>
+    </Show>
+  );
+}
+
 function App() {
   return (
     <ConvexProviderWithAuthKit client={convex} useAuth={authkit.useAuth}>
       <AuthLoading>
         <p>Signing in...</p>
       </AuthLoading>
+      <Unauthenticated>
+        <WorkOSSignedOut />
+      </Unauthenticated>
       <Authenticated>
         <Dashboard />
       </Authenticated>

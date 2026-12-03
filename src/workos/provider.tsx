@@ -1,11 +1,15 @@
 import type { ConvexClient } from 'convex/browser';
 import type { Component, JSX } from 'solid-js';
-import {
-  type AuthBridgeState,
-  ConvexProviderWithAuth,
-  safeAuthAccess,
-} from '../index.js';
+import { type AuthBridgeState, ConvexProviderWithAuth } from '../index.js';
 import type { UseWorkOSAuth } from './types.js';
+
+function assertAccessor(value: unknown, fieldName: string): void {
+  if (typeof value !== 'function') {
+    throw new Error(
+      `ConvexProviderWithAuthKit: \`useAuth().${fieldName}\` must be a reactive SolidJS Accessor function.`,
+    );
+  }
+}
 
 export interface ConvexProviderWithAuthKitProps {
   /** A `ConvexClient` instance. */
@@ -37,17 +41,25 @@ export const ConvexProviderWithAuthKit: Component<
 
   const bridgeUseAuth = (): AuthBridgeState => {
     const authkit = props.useAuth();
+    assertAccessor(authkit.isLoading, 'isLoading');
+    assertAccessor(authkit.user, 'user');
+    if (authkit.organizationId !== undefined) {
+      assertAccessor(authkit.organizationId, 'organizationId');
+    }
+    if (authkit.role !== undefined) {
+      assertAccessor(authkit.role, 'role');
+    }
 
     return {
-      isLoading: () => Boolean(safeAuthAccess(authkit.isLoading)),
-      isAuthenticated: () => Boolean(safeAuthAccess(authkit.user)),
+      isLoading: () => Boolean(authkit.isLoading()),
+      isAuthenticated: () => Boolean(authkit.user()),
       sessionKey: () => {
-        const user = safeAuthAccess(authkit.user);
+        const user = authkit.user();
         if (!user) return null;
         return JSON.stringify([
           user.id,
-          safeAuthAccess(authkit.organizationId) ?? null,
-          safeAuthAccess(authkit.role) ?? null,
+          authkit.organizationId?.() ?? null,
+          authkit.role?.() ?? null,
         ]);
       },
       fetchAccessToken: ({ forceRefreshToken }) =>

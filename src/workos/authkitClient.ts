@@ -74,10 +74,28 @@ export function createWorkOSAuthKitAdapter(
   const userCallbacks = options.clientOptions;
 
   let disposed = false;
+  let sessionEpoch = 0;
+  let lastExplicitOrgToken: string | null = null;
+  let lastExplicitOrgId: string | undefined;
+  let createdInstance: WorkOSClient | null = null;
   let getClaimsFn: WorkOSGetClaimsFn | undefined = options.getClaimsFn;
   const runtimeCtors: AuthKitRuntimeConstructors = {};
 
+  const stopReArmedAutoRefresh = () => {
+    const instance = createdInstance;
+    if (!disposed || !instance) return;
+    // In authkit-js@0.20.5, an in-flight automatic refresh schedules its next
+    // timeout inside `.finally()` after `onRefresh`/`onRefreshFailure` runs;
+    // yield to a macrotask so `dispose()` clears that newly armed timer too.
+    setTimeout(() => {
+      instance.dispose();
+    }, 0);
+  };
+
   const clearSessionState = () => {
+    sessionEpoch += 1;
+    lastExplicitOrgToken = null;
+    lastExplicitOrgId = undefined;
     batch(() => {
       setUser(null);
       setOrganizationId(undefined);
@@ -89,34 +107,49 @@ export function createWorkOSAuthKitAdapter(
     accessToken: string,
     explicitOrgId?: string,
   ) => {
+    if (explicitOrgId !== undefined) {
+      lastExplicitOrgToken = accessToken;
+      lastExplicitOrgId = explicitOrgId;
+    } else if (lastExplicitOrgToken !== accessToken) {
+      lastExplicitOrgToken = null;
+      lastExplicitOrgId = undefined;
+    }
+
+    const fallbackOrgId =
+      explicitOrgId ??
+      (accessToken === lastExplicitOrgToken ? lastExplicitOrgId : undefined);
+
     batch(() => {
       if (!getClaimsFn) {
-        if (explicitOrgId !== undefined) {
-          setOrganizationId(explicitOrgId);
-        }
+        setOrganizationId(fallbackOrgId);
+        setRole(undefined);
         return;
       }
       try {
         const claims = getClaimsFn(accessToken);
-        setOrganizationId(explicitOrgId ?? claims.org_id);
+        setOrganizationId(explicitOrgId ?? claims.org_id ?? fallbackOrgId);
         setRole(claims.role ?? claims.roles?.[0]);
       } catch {
-        if (explicitOrgId !== undefined) {
-          setOrganizationId(explicitOrgId);
-        }
+        setOrganizationId(fallbackOrgId);
+        setRole(undefined);
       }
     });
   };
 
   const hydrateCurrentSession = async (instance: WorkOSClient) => {
+    const myEpoch = ++sessionEpoch;
     const currentUser = instance.getUser();
+    // authkit-js@0.20.5 does not expose whether a cookie-backed session timed
+    // out waiting on its refresh lock (`hasSessionCookie`/`_state` are private),
+    // so when `getUser()` is null we reset to signed-out rather than forcing an
+    // eager refresh loop on signed-out visitors.
     if (!currentUser) {
       clearSessionState();
       return;
     }
     try {
       const token = await instance.getAccessToken();
-      if (!disposed) {
+      if (!disposed && myEpoch === sessionEpoch) {
         batch(() => {
           setUser(currentUser);
           if (token) {
@@ -125,7 +158,7 @@ export function createWorkOSAuthKitAdapter(
         });
       }
     } catch (error) {
-      if (!disposed) {
+      if (!disposed && myEpoch === sessionEpoch) {
         if (isTerminalAuthKitError(error, runtimeCtors)) {
           clearSessionState();
         } else {
@@ -149,8 +182,20 @@ export function createWorkOSAuthKitAdapter(
 
           const instance = await createClientFn(options.clientId, {
             ...userCallbacks,
+            onBeforeAutoRefresh: () => {
+              if (disposed) {
+                stopReArmedAutoRefresh();
+                return false;
+              }
+              return userCallbacks?.onBeforeAutoRefresh
+                ? userCallbacks.onBeforeAutoRefresh()
+                : true;
+            },
             onRedirectCallback: params => {
-              if (!disposed) {
+              if (disposed) {
+                stopReArmedAutoRefresh();
+              } else {
+                sessionEpoch += 1;
                 batch(() => {
                   setUser(params.user);
                   applyClaimsFromToken(
@@ -162,7 +207,10 @@ export function createWorkOSAuthKitAdapter(
               userCallbacks?.onRedirectCallback?.(params);
             },
             onRefresh: res => {
-              if (!disposed) {
+              if (disposed) {
+                stopReArmedAutoRefresh();
+              } else {
+                sessionEpoch += 1;
                 batch(() => {
                   setUser(res.user);
                   applyClaimsFromToken(res.accessToken, res.organizationId);
@@ -171,12 +219,16 @@ export function createWorkOSAuthKitAdapter(
               userCallbacks?.onRefresh?.(res);
             },
             onRefreshFailure: args => {
-              if (!disposed) {
+              if (disposed) {
+                stopReArmedAutoRefresh();
+              } else {
                 clearSessionState();
               }
               userCallbacks?.onRefreshFailure?.(args);
             },
           });
+
+          createdInstance = instance;
 
           if (disposed) {
             instance.dispose();
@@ -207,19 +259,24 @@ export function createWorkOSAuthKitAdapter(
       return null;
     }
 
+    const myEpoch = sessionEpoch;
     try {
       const token = await instance.getAccessToken(opts);
       if (disposed) {
         return null;
       }
-      batch(() => {
-        setUser(instance.getUser());
-        applyClaimsFromToken(token);
-      });
+      if (myEpoch === sessionEpoch) {
+        batch(() => {
+          setUser(instance.getUser());
+          applyClaimsFromToken(token);
+        });
+      }
       return token;
     } catch (error) {
       if (isTerminalAuthKitError(error, runtimeCtors)) {
-        clearSessionState();
+        if (!disposed) {
+          clearSessionState();
+        }
         return null;
       }
       throw error;
@@ -241,7 +298,7 @@ export function createWorkOSAuthKitAdapter(
 
   const dispose = (): void => {
     disposed = true;
-    const instance = clientSignal();
+    const instance = createdInstance ?? clientSignal();
     setClientSignal(null);
     if (instance) {
       instance.dispose();

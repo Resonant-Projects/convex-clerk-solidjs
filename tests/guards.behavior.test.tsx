@@ -296,12 +296,89 @@ describe('router-agnostic createAuthGuard + Backend Auth State', () => {
       setRejected(false);
       navPending.navigateWithAuth('/settings', true);
       expect(router.navigations.at(-1)).toBe('/sign-in?redirectTo=%2Fsettings');
+
+      // Inserts redirectTo before URL fragments and preserves existing search params.
+      navPending.navigateWithAuth('/projects', true, '/sign-in#password');
+      expect(router.navigations.at(-1)).toBe(
+        '/sign-in?redirectTo=%2Fprojects#password',
+      );
+      navPending.navigateWithAuth(
+        '/projects',
+        true,
+        '/sign-in?mode=magic#password',
+      );
+      expect(router.navigations.at(-1)).toBe(
+        '/sign-in?mode=magic&redirectTo=%2Fprojects#password',
+      );
+
+      const noSearchAdapter = createMockRouterAdapter(
+        '/sign-in?redirectTo=%2Fprojects#password',
+        '',
+      );
+      const navNoGetSearch = createAuthNavigation(
+        {
+          navigate: noSearchAdapter.adapter.navigate,
+          getCurrentPath: noSearchAdapter.adapter.getCurrentPath,
+        },
+        () => ({ isLoading: false, isAuthenticated: false }),
+      );
+      navNoGetSearch.redirectAfterAuth('/dashboard');
+      expect(noSearchAdapter.navigations.at(-1)).toBe('/projects');
+
       disposePending();
 
       dispose();
     } finally {
       globalThis.window = prevWindow;
     }
+  });
+
+  test('persistent guard re-redirects across protected routes, preserves fragment, and skips self-redirect', async () => {
+    const router = createMockRouterAdapter('/settings', '');
+    const callbacks: string[] = [];
+
+    const { result, dispose } = createRoot(dispose => ({
+      result: createAuthGuard(router.adapter, {
+        useAuthState: () => ({ isLoading: false, isAuthenticated: false }),
+        redirectTo: '/sign-in#password',
+        onUnauthorized: r => callbacks.push(r),
+      }),
+      dispose,
+    }));
+
+    expect(result.isUnauthorized()).toBe(true);
+    expect(router.navigations).toEqual([
+      '/sign-in?redirectTo=%2Fsettings#password',
+    ]);
+    expect(callbacks).toHaveLength(1);
+
+    // Navigating while already on /sign-in should NOT re-trigger navigation or onUnauthorized.
+    router.setLocation('/sign-in?redirectTo=%2Fsettings#password', '');
+    await flush();
+    expect(router.navigations).toEqual([
+      '/sign-in?redirectTo=%2Fsettings#password',
+    ]);
+    expect(callbacks).toHaveLength(1);
+
+    // Navigating back from /sign-in to the same protected route /settings redirects again.
+    router.setLocation('/settings', '');
+    await flush();
+    expect(router.navigations).toEqual([
+      '/sign-in?redirectTo=%2Fsettings#password',
+      '/sign-in?redirectTo=%2Fsettings#password',
+    ]);
+
+    // Navigating to another protected route under the same persistent guard re-redirects.
+    router.setLocation('/billing', '');
+    await flush();
+    expect(router.navigations).toEqual([
+      '/sign-in?redirectTo=%2Fsettings#password',
+      '/sign-in?redirectTo=%2Fsettings#password',
+      '/sign-in?redirectTo=%2Fbilling#password',
+    ]);
+    expect(callbacks).toHaveLength(3);
+
+    dispose();
   });
 });
 

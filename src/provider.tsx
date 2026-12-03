@@ -5,6 +5,7 @@ import {
   createMemo,
   createSignal,
   onCleanup,
+  untrack,
 } from 'solid-js';
 import type { Component, JSX } from 'solid-js';
 import {
@@ -85,22 +86,30 @@ interface AuthEffectSnapshot {
 
 interface ScopedBackendAuthState {
   client: ConvexClient;
+  sessionKey: string | null | undefined;
   status: boolean | null;
 }
 
 function safeReadBridgeFlags(bridge: AuthBridgeState): {
   isLoading: boolean;
   isAuthenticated: boolean;
+  sessionKey: string | null | undefined;
   ok: boolean;
 } {
   try {
     return {
       isLoading: bridge.isLoading(),
       isAuthenticated: bridge.isAuthenticated(),
+      sessionKey: bridge.sessionKey?.(),
       ok: true,
     };
   } catch {
-    return { isLoading: false, isAuthenticated: false, ok: false };
+    return {
+      isLoading: false,
+      isAuthenticated: false,
+      sessionKey: undefined,
+      ok: false,
+    };
   }
 }
 
@@ -114,9 +123,29 @@ function safeReadBridgeFlags(bridge: AuthBridgeState): {
 export const ConvexProviderWithAuth: Component<
   ConvexProviderWithAuthProps
 > = props => {
+  let auth: AuthBridgeState | null = null;
+  let mountedClient: ConvexClient | null = null;
+  let activeClient: ConvexClient | null = null;
+
   const validClient = createMemo(() => {
     assertValidConvexClient(props.client, 'ConvexProviderWithAuth');
-    return props.client;
+    const nextClient = props.client;
+
+    if (mountedClient && mountedClient !== nextClient) {
+      const prevClient = mountedClient;
+      mountedClient = nextClient;
+      untrack(() => {
+        clearConvexClientAuth(prevClient);
+        activeClient = null;
+        const flags = auth ? safeReadBridgeFlags(auth) : null;
+        if (!flags?.ok || flags.isLoading || !flags.isAuthenticated) {
+          clearConvexClientAuth(nextClient);
+          activeClient = nextClient;
+        }
+      });
+    }
+
+    return nextClient;
   });
   // Validate initial client and useAuth eagerly at mount before setting up state.
   const initialClient = validClient();
@@ -127,7 +156,6 @@ export const ConvexProviderWithAuth: Component<
     );
   }
 
-  let auth: AuthBridgeState | null = null;
   try {
     auth = props.useAuth();
   } catch (error) {
@@ -135,18 +163,21 @@ export const ConvexProviderWithAuth: Component<
     reportAuthError(props.onAuthError, error);
   }
 
-  // Scope Backend Auth State to the ConvexClient instance that received the
-  // confirmation so swapping `props.client` exposes loading synchronously.
+  mountedClient = initialClient;
+
+  // Scope Backend Auth State to both the ConvexClient instance and Session Key
+  // that received confirmation so client/session switches drop auth synchronously.
   const [backendAuthState, setBackendAuthState] =
     createSignal<ScopedBackendAuthState | null>(null);
   const [retryNonce, setRetryNonce] = createSignal(0);
 
   let generation = 0;
-  let activeClient: ConvexClient | null = null;
   let previousSnapshot: AuthEffectSnapshot | null = null;
   let hasAuthenticatedSession = false;
+  let lastAuthClient: ConvexClient | null = null;
   let lastSessionKey: string | null | undefined;
   let hadFetchError = false;
+  // Retry budget is scoped per (client, session): reset on session or client switch.
   let retryCount = 0;
   let lastTriggeredRetryNonce = 0;
 
@@ -159,6 +190,7 @@ export const ConvexProviderWithAuth: Component<
       previousSnapshot = null;
     }
     hasAuthenticatedSession = false;
+    lastAuthClient = null;
     lastSessionKey = undefined;
     hadFetchError = false;
     retryCount = 0;
@@ -167,7 +199,11 @@ export const ConvexProviderWithAuth: Component<
     }
     activeClient = currentClient;
     clearConvexClientAuth(currentClient);
-    setBackendAuthState({ client: currentClient, status: false });
+    setBackendAuthState({
+      client: currentClient,
+      sessionKey: undefined,
+      status: false,
+    });
   };
 
   // Wipe any credentials on a reused client immediately when `useAuth()` throws.
@@ -187,7 +223,11 @@ export const ConvexProviderWithAuth: Component<
       if (activeClient !== currentClient) {
         resetSignedOutState(currentClient, { clearSnapshot: true });
       } else {
-        setBackendAuthState({ client: currentClient, status: false });
+        setBackendAuthState({
+          client: currentClient,
+          sessionKey: undefined,
+          status: false,
+        });
       }
       return;
     }
@@ -234,7 +274,11 @@ export const ConvexProviderWithAuth: Component<
       generation += 1;
       hadFetchError = false;
       activeClient = currentClient;
-      setBackendAuthState({ client: currentClient, status: null });
+      setBackendAuthState({
+        client: currentClient,
+        sessionKey: undefined,
+        status: null,
+      });
       return;
     }
 
@@ -245,12 +289,15 @@ export const ConvexProviderWithAuth: Component<
 
     const isRetry = currentRetryNonce !== lastTriggeredRetryNonce;
     lastTriggeredRetryNonce = currentRetryNonce;
+    const isClientSwitch =
+      lastAuthClient !== null && lastAuthClient !== currentClient;
     const isSessionSwitch =
       hasAuthenticatedSession && lastSessionKey !== sessionKey;
-    if (!hasAuthenticatedSession || isSessionSwitch) {
+    if (!hasAuthenticatedSession || isSessionSwitch || isClientSwitch) {
       retryCount = 0;
     }
     hasAuthenticatedSession = true;
+    lastAuthClient = currentClient;
     lastSessionKey = sessionKey;
     hadFetchError = false;
 
@@ -260,7 +307,11 @@ export const ConvexProviderWithAuth: Component<
 
     // Immediately enter loading state so consumers unmount session-sensitive
     // UI until Convex confirms the token for the new configuration.
-    setBackendAuthState({ client: currentClient, status: null });
+    setBackendAuthState({
+      client: currentClient,
+      sessionKey,
+      status: null,
+    });
 
     currentClient.setAuth(
       async ({ forceRefreshToken }) => {
@@ -296,6 +347,7 @@ export const ConvexProviderWithAuth: Component<
         }
         setBackendAuthState({
           client: currentClient,
+          sessionKey,
           status: backendConfirmed,
         });
       },
@@ -374,8 +426,21 @@ export const ConvexProviderWithAuth: Component<
       if (!auth) {
         return false;
       }
+      const flags = safeReadBridgeFlags(auth);
+      if (!flags.ok) {
+        return false;
+      }
+      if (flags.isLoading) {
+        return null;
+      }
+      if (!flags.isAuthenticated) {
+        return false;
+      }
       const entry = backendAuthState();
       if (!entry || entry.client !== targetClient) {
+        return null;
+      }
+      if (entry.status === true && entry.sessionKey !== flags.sessionKey) {
         return null;
       }
       return entry.status;

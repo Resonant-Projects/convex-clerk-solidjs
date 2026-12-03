@@ -21,7 +21,7 @@ A thin provider-specific integration that adapts a particular **Identity Provide
 _Avoid_: Auth plugin, auth provider
 
 **Token Fetcher**:
-An asynchronous callback supplied to the **Auth Bridge** that returns a valid access token or `null` when unauthenticated; it never rejects, and honors a forced-refresh signal to bypass cached credentials.
+An asynchronous callback supplied to the **Auth Bridge** that returns a valid access token or `null` when no authenticated session is available, and rejects on transient retrieval failures so the **Auth Bridge** can notify `onAuthError` and schedule bounded recovery; it honors a forced-refresh signal to bypass cached credentials.
 _Avoid_: Token getter, JWT callback
 
 **Session Key**:
