@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { FunctionReference } from 'convex/server';
-import { createRoot, createSignal } from 'solid-js';
+import { ErrorBoundary, createRoot, createSignal } from 'solid-js';
+import { Authenticated } from '../src/components.js';
 import {
   ConvexProvider,
   ConvexProviderWithAuth,
@@ -381,7 +382,7 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
     }
   });
 
-  test('clears old client, remounts consumers onto replacement client, and clears active client on unmount', async () => {
+  test('clears old client, resets auth synchronously before mounting replacement subtree, and clears active client on unmount', async () => {
     const first = createMockConvexClient();
     const second = createMockConvexClient();
     const bridge = createMockAuthBridge({ isAuthenticated: true });
@@ -393,11 +394,21 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
       string[]
     >;
     const mountedClients: unknown[] = [];
+    const authedOnClients: unknown[] = [];
+
+    const AuthedProbe = () => {
+      authedOnClients.push(useConvexClient());
+      return null;
+    };
 
     const Consumer = () => {
       mountedClients.push(useConvexClient());
       createQuery(listRef);
-      return null;
+      return (
+        <Authenticated>
+          <AuthedProbe />
+        </Authenticated>
+      );
     };
 
     const dispose = createRoot(dispose => {
@@ -411,9 +422,20 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
     expect(mountedClients).toEqual([first.client]);
     expect(first.calls.onUpdate).toHaveLength(1);
     expect(first.calls.onUpdate[0]!.unsubscribed).toBe(false);
+    expect(authedOnClients).toEqual([]);
 
-    setActiveClient(second.client);
+    first.calls.setAuth[0]!.onChange(true);
     await flush();
+    expect(authedOnClients).toEqual([first.client]);
+
+    // Swap to replacement client while first client was confirmed authenticated:
+    // <Authenticated> must NOT mount on second client until second confirms!
+    setActiveClient(second.client);
+    expect(mountedClients).toEqual([first.client, second.client]);
+    expect(authedOnClients).toEqual([first.client]);
+
+    await flush();
+    expect(authedOnClients).toEqual([first.client]);
 
     // First client should have received null-fetcher cleanup before second bound,
     // and mounted child consumers must rebind to the replacement client.
@@ -423,8 +445,12 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
     ).toBeNull();
     expect(first.calls.onUpdate[0]!.unsubscribed).toBe(true);
     expect(second.calls.setAuth).toHaveLength(1);
-    expect(mountedClients).toEqual([first.client, second.client]);
     expect(second.calls.onUpdate).toHaveLength(1);
+
+    // Only once second client confirms does <Authenticated> mount for second client.
+    second.calls.setAuth[0]!.onChange(true);
+    await flush();
+    expect(authedOnClients).toEqual([first.client, second.client]);
 
     dispose();
     expect(second.calls.setAuth).toHaveLength(2);
@@ -432,5 +458,82 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
       await second.calls.setAuth[1]!.fetchToken({ forceRefreshToken: false }),
     ).toBeNull();
     expect(second.calls.onUpdate[0]!.unsubscribed).toBe(true);
+  });
+
+  test('fails closed and notifies onAuthError when a reactive adapter state read throws', async () => {
+    const { client, calls } = createMockConvexClient();
+    const [shouldThrow, setShouldThrow] = createSignal(false);
+    const [signedIn, setSignedIn] = createSignal(true);
+    const observedErrors: unknown[] = [];
+    const boundaryErrors: unknown[] = [];
+    const originalError = console.error;
+    console.error = () => {};
+
+    let auth!: ConvexAuthState;
+    const Probe = () => {
+      auth = useConvexAuth();
+      return null;
+    };
+
+    try {
+      const dispose = createRoot(dispose => {
+        <ErrorBoundary
+          fallback={err => {
+            boundaryErrors.push(err);
+            return null;
+          }}
+        >
+          <ConvexProviderWithAuth
+            client={client}
+            onAuthError={e => observedErrors.push(e)}
+            useAuth={() => ({
+              isLoading: () => false,
+              isAuthenticated: () => {
+                if (shouldThrow()) {
+                  throw new Error('session resource failed');
+                }
+                return signedIn();
+              },
+              fetchAccessToken: async () => 'jwt',
+            })}
+          >
+            <Probe />
+          </ConvexProviderWithAuth>
+        </ErrorBoundary>;
+        return dispose;
+      });
+
+      expect(calls.setAuth).toHaveLength(1);
+      calls.setAuth[0]!.onChange(true);
+      expect(auth.isAuthenticated).toBe(true);
+
+      // Reactive accessor throws -> must fail closed, clear client, call onAuthError, and NOT hit ErrorBoundary.
+      setShouldThrow(true);
+      await flush();
+
+      expect(boundaryErrors).toEqual([]);
+      expect(observedErrors).toHaveLength(1);
+      expect(calls.setAuth).toHaveLength(2);
+      expect(
+        await calls.setAuth[1]!.fetchToken({ forceRefreshToken: false }),
+      ).toBeNull();
+      expect(snapshotAuth(auth)).toEqual({
+        isLoading: false,
+        isAuthenticated: false,
+        isBackendRejected: false,
+      });
+
+      // Recovery when the signal resolves again.
+      setSignedIn(true);
+      setShouldThrow(false);
+      await flush();
+      expect(calls.setAuth).toHaveLength(3);
+      calls.setAuth[2]!.onChange(true);
+      expect(auth.isAuthenticated).toBe(true);
+
+      dispose();
+    } finally {
+      console.error = originalError;
+    }
   });
 });
