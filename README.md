@@ -249,13 +249,19 @@ for six months after stable v2 ships.
 
 ## Local verification
 
-Install the Solid 2 Clerk SDK before the compatibility tests. The release workflow
-checks the current compatible v5 version on npm. To verify against an unpublished
-Clerk build, install its tarball in this checkout and pass the same archive to
-the clean consumer checks.
+The frozen install includes Clerk v5 for the SDK compatibility tests. Clerk
+remains an optional peer for consumers. The packed consumer tests also check
+that the core works without any auth SDK.
 
 ```bash
 bun install --frozen-lockfile
+bun run check
+```
+
+To test an unpublished Clerk build, install its tarball after the frozen install
+and pass the same archive to the packed consumer tests.
+
+```bash
 bun add --no-save /path/to/clerk-solidjs.tgz
 CLERK_SOLIDJS_PACKAGE=/path/to/clerk-solidjs.tgz bun run check
 ```

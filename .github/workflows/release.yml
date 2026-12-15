@@ -26,9 +26,6 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Install the optional Clerk SDK for compatibility checks
-        run: bun add --no-save '@resonant-projects/clerk-solidjs@^5.0.0-next.0'
-
       - name: Validate release channel
         id: channel
         run: bun scripts/release-channel.ts
