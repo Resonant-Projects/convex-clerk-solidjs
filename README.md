@@ -9,7 +9,7 @@ Reactive [Convex](https://convex.dev) client bindings for [SolidJS](https://www.
 ## Installation
 
 ```bash
-bun add @resonant-projects/convex-solidjs convex "solid-js@^1.9.8"
+bun add @resonant-projects/convex-solidjs@1 convex "solid-js@^1.9.8"
 ```
 
 Install optional peer dependencies only for the subpaths you use:
@@ -229,3 +229,16 @@ For non-`@solidjs/router` apps (such as TanStack Router), import `createAuthGuar
 ## License
 
 [MIT](./LICENSE)
+
+## Releases
+
+Tag `v1.0.0` after the release checks pass to publish the first generic package
+on npm `latest`. The tag must match `package.json`. The release workflow installs
+and tests the tarball in clean consumers, then publishes that same tarball.
+
+Prerelease versions publish to npm `next` and appear as prereleases on GitHub.
+Publish v1 before the first v2 candidate so npm `latest` stays on v1 during
+candidate testing. When v2 becomes stable, retain the last stable v1 under
+`v1-latest`. Subsequent v1 maintenance releases update that tag and leave the
+GitHub latest release on v2. Critical fixes and security updates for v1 continue
+for six months after stable v2 ships.
