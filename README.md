@@ -240,6 +240,11 @@ Tag `v1.0.0` after the release checks pass to publish the first generic package
 on npm `latest`. The tag must match `package.json`. The release workflow installs
 and tests the tarball in clean consumers, then publishes that same tarball.
 
+Configure the repository secret `NPM_TOKEN`
+for the publish step. If the workflow needs a fix before publication, confirm
+the version is absent from npm, then run Release from `main` with the existing
+tag as input. This reruns the checks on the tagged source without moving the tag.
+
 Prerelease versions publish to npm `next` and appear as prereleases on GitHub.
 Publish v1 before the first v2 candidate so npm `latest` stays on v1 during
 candidate testing. When v2 becomes stable, retain the last stable v1 under

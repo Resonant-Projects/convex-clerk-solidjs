@@ -4,9 +4,19 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to retry before npm publication
+        type: string
+        required: true
 
 permissions:
   contents: read
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  RELEASE_REF: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
 
 jobs:
   test:
@@ -19,6 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.RELEASE_REF }}
           persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -28,7 +39,7 @@ jobs:
 
       - name: Validate release channel
         id: channel
-        run: bun scripts/release-channel.ts
+        run: GITHUB_REF_NAME="$RELEASE_TAG" bun scripts/release-channel.ts
 
       - name: Lint
         run: bun run lint
@@ -66,6 +77,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.RELEASE_REF }}
           persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -77,7 +89,7 @@ jobs:
       - name: Publish
         run: bun publish release.tgz --access public --tag "$NPM_DIST_TAG"
         env:
-          BUN_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_DIST_TAG: ${{ needs.test.outputs.distTag }}
 
   release:
@@ -89,11 +101,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.RELEASE_REF }}
           persist-credentials: false
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
           generate_release_notes: true
           prerelease: ${{ needs.test.outputs.prerelease == 'true' }}
           make_latest: ${{ needs.test.outputs.makeLatest }}
