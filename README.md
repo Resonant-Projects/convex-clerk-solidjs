@@ -4,33 +4,33 @@
 
 Reactive [Convex](https://convex.dev) client bindings for [SolidJS](https://www.solidjs.com/) with zero-auth core primitives, swappable authentication (**Auth Adapters** for Clerk and WorkOS AuthKit), and optional **Route Guards**.
 
-> Migrating from `convex-clerk-solidjs`? See [MIGRATION.md](./MIGRATION.md).
+> Migrating from Solid 1 or from `convex-clerk-solidjs`? See [MIGRATION.md](./MIGRATION.md).
 
 ## Installation
 
 ```bash
-bun add @resonant-projects/convex-solidjs@1 convex "solid-js@^1.9.8"
+bun add @resonant-projects/convex-solidjs@next convex "solid-js@^2.0.5" "@solidjs/web@^2.0.5"
 ```
 
 Install optional peer dependencies only for the subpaths you use:
 
-| Subpath | Purpose | Optional Peer Dependencies | Track |
-|---|---|---|---|
-| `@resonant-projects/convex-solidjs` | Auth-free core (`ConvexProvider`, `ConvexProviderWithAuth`, data hooks, auth control flow) | None (requires `solid-js ^1.9.8`, `convex >=1.46.0`) | Solid 1.x (`v1.x`) |
-| `@resonant-projects/convex-solidjs/clerk` | Clerk **Auth Adapter** & `createClerkGuardCheckers` | `@resonant-projects/clerk-solidjs ^4.3.6` | Solid 1.x (`v1.x`) |
-| `@resonant-projects/convex-solidjs/workos` | WorkOS AuthKit **Auth Adapter** & `createWorkOSAuthKitAdapter` | `@workos-inc/authkit-js ^0.20.2` | Solid 1.x (`v1.x`) |
-| `@resonant-projects/convex-solidjs/guards` | **Route Guards** & navigation wired to `@solidjs/router` | `@solidjs/router >=0.16 <2` | Solid 1.x (`v1.x`) |
-| `@resonant-projects/convex-solidjs/guards/core` | Router-agnostic `createAuthGuard` & `createAuthNavigation` | None | Solid 1.x (`v1.x`) |
-| `@resonant-projects/convex-solidjs/convex-auth` | Native Convex Auth 2.0 bindings over `@convex-dev/auth/browser` | `@convex-dev/auth ^2.0.0` | Planned Phase 2 |
+| Subpath | Purpose | Optional Peer Dependencies |
+|---|---|---|
+| `@resonant-projects/convex-solidjs` | Auth-free core (`ConvexProvider`, `ConvexProviderWithAuth`, data hooks, auth control flow) | None (requires `solid-js ^2.0.5`, `@solidjs/web ^2.0.5`, `convex >=1.46.0`) |
+| `@resonant-projects/convex-solidjs/clerk` | Clerk **Auth Adapter** & `createClerkGuardCheckers` | `@resonant-projects/clerk-solidjs ^5.0.0-next.0` |
+| `@resonant-projects/convex-solidjs/workos` | WorkOS AuthKit **Auth Adapter** & `createWorkOSAuthKitAdapter` | `@workos-inc/authkit-js ^0.20.2` |
+| `@resonant-projects/convex-solidjs/guards` | **Route Guards** & navigation wired to `@solidjs/router` | `@solidjs/router ^2.0.1` |
+| `@resonant-projects/convex-solidjs/guards/core` | Router-agnostic `createAuthGuard` & `createAuthNavigation` | None |
+| `@resonant-projects/convex-solidjs/convex-auth` | Planned native Convex Auth 2.0 bindings over `@convex-dev/auth/browser` | `@convex-dev/auth ^2.0.0` |
 
-Solid 2.0 support will ship as a clean `v2.x` major release (see [ADR 0002](./docs/adr/0002-separate-solid-2-major.md)).
+v2 requires Solid 2. Solid 1 applications can install `@resonant-projects/convex-solidjs@1`. See [ADR 0002](./docs/adr/0002-separate-solid-2-major.md).
 
 ## Quick Start
 
 ### 1. Zero-Auth (`ConvexProvider`)
 
 ```tsx
-import { For } from 'solid-js';
+import { Errored, For, Loading } from 'solid-js';
 import { ConvexClient } from 'convex/browser';
 import { ConvexProvider, createQuery } from '@resonant-projects/convex-solidjs';
 import { api } from '../convex/_generated/api';
@@ -40,7 +40,11 @@ const convex = new ConvexClient(import.meta.env.VITE_CONVEX_URL);
 function App() {
   return (
     <ConvexProvider client={convex}>
-      <TaskList />
+      <Errored fallback={(error) => <p>{String(error())}</p>}>
+        <Loading fallback={<p>Loading tasks…</p>}>
+          <TaskList />
+        </Loading>
+      </Errored>
     </ConvexProvider>
   );
 }
@@ -179,8 +183,8 @@ const useCustomAuth: UseAuth = () => ({
 
 ## Data Hooks
 
-- **`createQuery(query, args?)`**: Reactive `Accessor<ReturnType | undefined>`. Supports reactive getters (`() => ({ id: id() })`), deduplicates equal args via `convexToJson`, resets on arg change, stays idle on `'skip'`, seeds synchronously from `getCurrentValue()`, and throws errors on read for `<ErrorBoundary>`.
-- **`createQueryWithStatus(query, args?)`**: Non-throwing `{ data, error, isLoading, isError, isSkipped, status }` (`'loading' | 'success' | 'error' | 'skipped'`).
+- **`createQuery(query, args?)`**: Reactive accessor backed by Solid 2 async reactivity. Read it under `<Loading>` and `<Errored>`. It deduplicates equal args, uses an available cache entry on the first read, and returns `undefined` for `'skip'` or a disabled client. Solid can retain the previous result while new args load. Use `<Loading on={id()}>` for a record view that should return to its loading fallback when its ID changes.
+- **`createQueryWithStatus(query, args?)`**: Non-throwing `{ data, error, isLoading, isError, isSkipped, status }` (`'loading' | 'success' | 'error' | 'skipped'`). On an argument change it clears the previous result as Solid applies the change. A successful `null` can mean a missing record. To also request an independent initial result, pass `{ initialQuery: true }` as the third argument. See [the migration guide](./MIGRATION.md) for request cleanup and precedence.
 - **`createPaginatedQuery(query, args, { initialNumItems })`** (`@experimental`): Backed by `ConvexClient.onPaginatedUpdate_experimental`. Excludes `paginationOpts` from caller `args`, tracks `{ results, status, isLoading, error, isError, isSkipped, loadMore }`, and guards stale `loadMore` calls. Note: upstream shares pagination state (`id: -1`) across identical `(query, args, initialNumItems)` subscriptions.
 - **`createMutation(mutation)`** / **`createAction(action)`**: Typed callers using Convex's `OptionalRestArgs` so required arguments are enforced at compile time and zero-arg functions accept empty calls. Mutation optimistic updates are omitted by design on `ConvexClient` ([ADR 0003](./docs/adr/0003-convex-client-over-base-client.md)).
 - **`createConnectionState()`**: Reactive `Accessor<ConnectionState>` with an SSR-safe disconnected snapshot when `client.disabled` is true.
@@ -242,3 +246,16 @@ candidate testing. When v2 becomes stable, retain the last stable v1 under
 `v1-latest`. Subsequent v1 maintenance releases update that tag and leave the
 GitHub latest release on v2. Critical fixes and security updates for v1 continue
 for six months after stable v2 ships.
+
+## Local verification
+
+Install the Solid 2 Clerk SDK before the compatibility tests. The release workflow
+checks the current compatible v5 version on npm. To verify against an unpublished
+Clerk build, install its tarball in this checkout and pass the same archive to
+the clean consumer checks.
+
+```bash
+bun install --frozen-lockfile
+bun add --no-save /path/to/clerk-solidjs.tgz
+CLERK_SOLIDJS_PACKAGE=/path/to/clerk-solidjs.tgz bun run check
+```

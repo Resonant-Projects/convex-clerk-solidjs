@@ -1,4 +1,56 @@
-# Migrating from `convex-clerk-solidjs` (`0.x`) to `@resonant-projects/convex-solidjs` (`1.0.0`)
+# Migrating to Convex SolidJS v2
+
+Install Solid 2, `@solidjs/web`, and Convex SolidJS v2 together. Keep the same
+package subpaths. If you use the Clerk adapter, install Clerk SolidJS v5.
+If you use `/guards`, install Solid Router 2. The generic bindings and
+`/guards/core` also work in applications that use a different router.
+
+## Choose how each view loads data
+
+`createQuery` now participates in Solid's async graph. Place its reads under
+`<Loading>` and `<Errored>`. A pending query suspends the initial view. Solid
+can keep the previous result visible while new arguments load. Set the
+`on` prop on `<Loading>` to track the record ID if the view should show the
+fallback after an ID change.
+
+```tsx
+<Errored fallback={(error) => <p>{String(error())}</p>}>
+  <Loading fallback={<p>Loading record…</p>} on={recordId()}>
+    <Record id={recordId()} />
+  </Loading>
+</Errored>
+```
+
+Use `createQueryWithStatus` when a view already renders its own loading or error
+state, or when result changes should clear the previous record as Solid applies
+the argument change. Read `status()`, `isLoading()`, `isSkipped()`, `data()`, and
+`error()` as before. A successful `null` result is distinct from an error.
+An explicit `'skip'` starts no subscription and a plain query returns `undefined`
+immediately. For a dependent status query, read the upstream status accessors
+to choose when to subscribe.
+
+Both APIs use the Convex watch's cached snapshot and first live message for the
+initial result. Pending watches unsubscribe on argument changes and disposal.
+
+If your status view relies on a separate initial request, pass
+`createQueryWithStatus(query, args, { initialQuery: true })`. Use `undefined`
+for the args of a zero-argument query. The one-shot result or failure can settle
+the initial status. Once the watch reports data or an error, its updates take
+precedence. On skip, a status query starts neither operation. The Convex SDK
+gives `query()` no cancellation handle. On argument changes or disposal, the
+binding unsubscribes its watch and ignores obsolete one-shot replies while the
+SDK settles its request.
+
+After writing a Solid 2 signal, tests can use `flush()` to apply scheduled
+updates. Promise-based results still need time to settle.
+
+## Maintain a Solid 1 application
+
+Pin `@resonant-projects/convex-solidjs@1`. When v2 reaches stable, the last
+stable v1 release remains available under `v1-latest`. Critical fixes and
+security updates continue for six months.
+
+## Migrating from `convex-clerk-solidjs` (`0.x`) to `@resonant-projects/convex-solidjs` (`1.0.0`)
 
 `convex-clerk-solidjs` has evolved into `@resonant-projects/convex-solidjs` — an auth-agnostic Convex wrapper for SolidJS with optional **Auth Adapters** (`./clerk`, `./workos`) and decoupled **Route Guards** (`./guards`, `./guards/core`).
 

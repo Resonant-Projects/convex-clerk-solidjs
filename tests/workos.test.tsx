@@ -1,3 +1,5 @@
+import { flush as flushSignals } from 'solid-js';
+import { mount } from './harness/mount.js';
 import { describe, expect, test } from 'bun:test';
 import {
   LoginRequiredError,
@@ -85,9 +87,11 @@ describe('ConvexProviderWithAuthKit', () => {
     expect(() =>
       createRoot(dispose => {
         const props: any = { client, useAuth: undefined };
-        <ConvexProviderWithAuthKit {...props}>
-          {null}
-        </ConvexProviderWithAuthKit>;
+        mount(() => (
+          <ConvexProviderWithAuthKit {...props}>
+            {null}
+          </ConvexProviderWithAuthKit>
+        ));
         dispose();
       }),
     ).toThrow(/ConvexProviderWithAuthKit: `useAuth` must be a hook function/);
@@ -119,14 +123,17 @@ describe('ConvexProviderWithAuthKit', () => {
     };
 
     const dispose = createRoot(dispose => {
-      <ConvexProviderWithAuthKit client={client} useAuth={() => auth}>
-        <Probe />
-      </ConvexProviderWithAuthKit>;
+      mount(() => (
+        <ConvexProviderWithAuthKit client={client} useAuth={() => auth}>
+          <Probe />
+        </ConvexProviderWithAuthKit>
+      ));
       return dispose;
     });
 
     expect(calls.setAuth).toHaveLength(1);
     calls.setAuth[0]!.onChange(true);
+    flushSignals();
     expect(convexAuth.isAuthenticated).toBe(true);
 
     // Token rotation without org/user/role change does NOT re-call setAuth.
@@ -194,8 +201,18 @@ describe('createWorkOSAuthKitAdapter', () => {
         })) as any,
         clientOptions: {
           onRefresh: res => userRefreshes.push(res.accessToken),
-          onRedirectCallback: params => userRedirects.push(params.accessToken),
-          onRefreshFailure: () => userFailures.push(1),
+          onRedirectCallback: params => {
+            expect(adapter.user()?.id).toBe(sampleUser.id);
+            expect(adapter.organizationId()).toBe('org_2');
+            expect(adapter.role()).toBe('admin');
+            userRedirects.push(params.accessToken);
+          },
+          onRefreshFailure: () => {
+            expect(adapter.user()).toBeNull();
+            expect(adapter.organizationId()).toBeUndefined();
+            expect(adapter.role()).toBeUndefined();
+            userFailures.push(1);
+          },
         },
       });
 
@@ -207,9 +224,11 @@ describe('createWorkOSAuthKitAdapter', () => {
       };
 
       const disposeRoot = createRoot(dispose => {
-        <ConvexProviderWithAuthKit client={client} useAuth={adapter.useAuth}>
-          <Probe />
-        </ConvexProviderWithAuthKit>;
+        mount(() => (
+          <ConvexProviderWithAuthKit client={client} useAuth={adapter.useAuth}>
+            <Probe />
+          </ConvexProviderWithAuthKit>
+        ));
         return dispose;
       });
 
@@ -222,6 +241,7 @@ describe('createWorkOSAuthKitAdapter', () => {
       expect(adapter.role()).toBe('member');
       expect(calls.setAuth).toHaveLength(1);
       calls.setAuth[0]!.onChange(true);
+      flushSignals();
       expect(convexAuth.isAuthenticated).toBe(true);
 
       // Chained onRefresh with same org/role rotates token WITHOUT resetting setAuth!
@@ -283,13 +303,15 @@ describe('createWorkOSAuthKitAdapter', () => {
 
       const { client, calls } = createMockConvexClient();
       const disposeRoot = createRoot(dispose => {
-        <ConvexProviderWithAuthKit
-          client={client}
-          useAuth={adapter.useAuth}
-          onAuthError={e => observedErrors.push(e)}
-        >
-          {null}
-        </ConvexProviderWithAuthKit>;
+        mount(() => (
+          <ConvexProviderWithAuthKit
+            client={client}
+            useAuth={adapter.useAuth}
+            onAuthError={e => observedErrors.push(e)}
+          >
+            {null}
+          </ConvexProviderWithAuthKit>
+        ));
         return dispose;
       });
 

@@ -9,7 +9,7 @@ We will ship the generic wrapper, swappable **Auth Adapters**, and latest Convex
 
 ## Consequences
 
-- Because `solid-js` 2.x is already npm `latest`, `v1.x` releases should publish under a dedicated dist-tag (e.g. `v1-latest`) with a defined maintenance window alongside `v2.x`.
+- The first generic v1 release uses npm `latest`. The v2 candidates use `next`. Stable v2 takes over `latest`, and v1 remains available under `v1-latest` for six months of critical fixes and security updates.
 - In `v2.x`, `createQuery` integrates into Solid 2.0's native async graph (`createMemo(() => from(...))`, suspending under `<Loading>` and throwing to `<Errored>`, with no `undefined` loading state; `'skip'` resolves without suspending), while `createQueryWithStatus` stays non-suspending.
 - `@solidjs/router` 2.0 still exports `useNavigate` and `useLocation` (so the thin router binding in `./guards` stays hook-based while requiring Solid 2.0 peers).
-- `v2.x` `./clerk` support waits on a Solid 2.0-compatible release of `@resonant-projects/clerk-solidjs` (4.7.0 peers `solid-js ^1.9.8` and `@solidjs/router <2`), and the Solid 2.0 build/test toolchain (`babel-preset-solid` 2.x, `@solidjs/testing-library` 1.x, `flush()` for microtask batching) must be validated as those packages exit prerelease.
+- The optional `./clerk` adapter uses Clerk SolidJS v5. The build uses `@solidjs/babel-plugin` and `@solidjs/web`. Tests use Solid 2's `flush()` to commit signal writes and cover both export conditions in clean consumers.

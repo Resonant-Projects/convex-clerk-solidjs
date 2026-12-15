@@ -1,3 +1,4 @@
+import { mount } from './harness/mount.js';
 import { describe, expect, test } from 'bun:test';
 import type {
   FunctionReference,
@@ -54,15 +55,17 @@ describe('createMutation & createAction runtime + typing', () => {
     let healthCheck!: ReturnType<typeof createAction<ZeroArgAction>>;
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        {(() => {
-          createTodo = createMutation(createTodoRef);
-          ping = createMutation(pingRef);
-          summarize = createAction(summarizeRef);
-          healthCheck = createAction(healthCheckRef);
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            createTodo = createMutation(createTodoRef);
+            ping = createMutation(pingRef);
+            summarize = createAction(summarizeRef);
+            healthCheck = createAction(healthCheckRef);
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
@@ -96,13 +99,15 @@ describe('createMutation & createAction runtime + typing', () => {
     let runAction!: ReturnType<typeof createAction<FutureAction>>;
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        {(() => {
-          runMutation = createMutation(createTodoRef);
-          runAction = createAction(summarizeRef);
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            runMutation = createMutation(createTodoRef);
+            runAction = createAction(summarizeRef);
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
@@ -118,20 +123,22 @@ describe('createMutation & createAction runtime + typing', () => {
   test('compile-time prevents omitting required arguments on mutations and actions', () => {
     const { client } = createMockConvexClient();
     createRoot(dispose => {
-      <ConvexProvider client={client}>
-        {(() => {
-          const m = createMutation(createTodoRef);
-          const a = createAction(summarizeRef);
-          const verifyCompileErrors = () => {
-            // @ts-expect-error required mutation args cannot be omitted
-            void m();
-            // @ts-expect-error required action args cannot be omitted
-            void a();
-          };
-          expect(typeof verifyCompileErrors).toBe('function');
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            const m = createMutation(createTodoRef);
+            const a = createAction(summarizeRef);
+            const verifyCompileErrors = () => {
+              // @ts-expect-error required mutation args cannot be omitted
+              void m();
+              // @ts-expect-error required action args cannot be omitted
+              void a();
+            };
+            expect(typeof verifyCompileErrors).toBe('function');
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       dispose();
     });
   });

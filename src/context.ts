@@ -1,12 +1,10 @@
 import type { ConvexClient } from 'convex/browser';
-import { type Context, createContext, useContext } from 'solid-js';
+import { createContext, useContext } from 'solid-js';
 import type { ConvexAuthState } from './types.js';
 
-export const ConvexClientContext: Context<ConvexClient | undefined> =
-  createContext<ConvexClient>();
+export const ConvexClientContext = createContext<ConvexClient | null>(null);
 
-export const ConvexAuthContext: Context<ConvexAuthState | undefined> =
-  createContext<ConvexAuthState>();
+export const ConvexAuthContext = createContext<ConvexAuthState | null>(null);
 
 export const DEFAULT_UNAUTHENTICATED_STATE: ConvexAuthState = {
   isLoading: false,

@@ -1,3 +1,4 @@
+import { flush as flushSignals } from 'solid-js';
 import { describe, expect, test } from 'bun:test';
 import {
   LoginRequiredError,
@@ -122,6 +123,7 @@ describe('createWorkOSAuthKitAdapter race & error recovery edge cases', () => {
         accessToken: 'tok-broken',
         authenticationMethod: 'RefreshToken',
       } as any);
+      flushSignals();
       expect(adapter.user()?.id).toBe('user_b');
       expect(adapter.organizationId()).toBeUndefined();
       expect(adapter.role()).toBeUndefined();
@@ -135,6 +137,7 @@ describe('createWorkOSAuthKitAdapter race & error recovery edge cases', () => {
         organizationId: 'org_b_explicit',
         authenticationMethod: 'RefreshToken',
       } as any);
+      flushSignals();
       expect(adapter.organizationId()).toBe('org_b_explicit');
       await adapter.syncSession();
       expect(adapter.organizationId()).toBe('org_b_explicit');
@@ -167,6 +170,7 @@ describe('createWorkOSAuthKitAdapter race & error recovery edge cases', () => {
       expect(adapter.user()).toBeNull();
 
       adapter.dispose();
+      flushSignals();
     } finally {
       globalThis.window = prevWindow;
     }
@@ -199,6 +203,7 @@ describe('createWorkOSAuthKitAdapter race & error recovery edge cases', () => {
       expect(capturedOpts?.onBeforeAutoRefresh?.()).toBe(true);
 
       adapter.dispose();
+      flushSignals();
       expect(disposeCalls).toBe(1);
       expect(capturedOpts?.onBeforeAutoRefresh?.()).toBe(false);
 
@@ -208,6 +213,7 @@ describe('createWorkOSAuthKitAdapter race & error recovery edge cases', () => {
         accessToken: 'jwt-2',
         authenticationMethod: 'RefreshToken',
       } as any);
+      flushSignals();
       expect(adapter.user()).toBeNull();
 
       await flush();
@@ -262,6 +268,7 @@ describe('createWorkOSAuthKitAdapter race & error recovery edge cases', () => {
         organizationId: 'org_b',
         authenticationMethod: 'RefreshToken',
       } as any);
+      flushSignals();
       expect(adapter.organizationId()).toBe('org_b');
 
       // Old fetch rejects terminally -> must return null WITHOUT clearing org_b's newer session!
@@ -272,6 +279,7 @@ describe('createWorkOSAuthKitAdapter race & error recovery edge cases', () => {
       expect(adapter.role()).toBe('admin');
 
       adapter.dispose();
+      flushSignals();
     } finally {
       globalThis.window = prevWindow;
     }

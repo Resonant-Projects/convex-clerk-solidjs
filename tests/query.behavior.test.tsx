@@ -1,3 +1,5 @@
+import { flush as flushSignals } from 'solid-js';
+import { mount } from './harness/mount.js';
 import { describe, expect, test } from 'bun:test';
 import type {
   FunctionReference,
@@ -5,8 +7,9 @@ import type {
 } from 'convex/server';
 import { ConvexError } from 'convex/values';
 import {
-  ErrorBoundary,
-  createEffect,
+  Errored,
+  Loading,
+  NotReadyError,
   createRoot,
   createSignal,
 } from 'solid-js';
@@ -33,31 +36,34 @@ const getItemRef = { _type: 'query' } as unknown as GetItemQuery;
 const futureListRef = { _type: 'query' } as unknown as FutureListQuery;
 
 describe('createQuery & createQueryWithStatus reactive behavior', () => {
-  test('tracks reactive args, resets to undefined on change, disposes old sub, and deduplicates equal args', async () => {
+  test('tracks reactive args, suspends pending results, disposes old sub, and deduplicates equal args', async () => {
     const { client, calls } = createMockConvexClient();
     const [itemId, setItemId] = createSignal('a');
     const [unrelated, setUnrelated] = createSignal(0);
 
     let data!: () => string | null | undefined;
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        {(() => {
-          data = createQuery(getItemRef, () => {
-            // Re-run memo with a fresh-but-equal object when unrelated changes.
-            unrelated();
-            return { id: itemId() };
-          });
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            data = createQuery(getItemRef, () => {
+              // Re-run memo with a fresh-but-equal object when unrelated changes.
+              unrelated();
+              return { id: itemId() };
+            });
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
     expect(calls.onUpdate).toHaveLength(1);
     expect(calls.onUpdate[0]!.args).toEqual({ id: 'a' });
-    expect(data()).toBeUndefined();
+    expect(data).toThrow(NotReadyError);
 
     calls.onUpdate[0]!.emit('Item A');
+    await flush();
     expect(data()).toBe('Item A');
 
     // Fresh object with identical serialized Convex value must NOT resubscribe or reset!
@@ -66,19 +72,21 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
     expect(calls.onUpdate).toHaveLength(1);
     expect(data()).toBe('Item A');
 
-    // Changing reactive arg resets immediately to undefined, unsubscribes old sub, and subscribes new one.
+    // Changing the reactive arg replaces the subscription.
     setItemId('b');
     await flush();
     expect(calls.onUpdate[0]!.unsubscribed).toBe(true);
     expect(calls.onUpdate).toHaveLength(2);
     expect(calls.onUpdate[1]!.args).toEqual({ id: 'b' });
-    expect(data()).toBeUndefined();
+    expect(data()).toBe('Item A');
 
     // Late emission from disposed subscription 'a' must be ignored!
     calls.onUpdate[0]!.emit('Stale A');
-    expect(data()).toBeUndefined();
+    flushSignals();
+    expect(data()).toBe('Item A');
 
     calls.onUpdate[1]!.emit('Item B');
+    await flush();
     expect(data()).toBe('Item B');
 
     dispose();
@@ -92,17 +100,19 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
     let plainData!: () => string | null | undefined;
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        {(() => {
-          statusObj = createQueryWithStatus(getItemRef, () =>
-            id() ? { id: id()! } : 'skip',
-          );
-          plainData = createQuery(getItemRef, () =>
-            id() ? { id: id()! } : 'skip',
-          );
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            statusObj = createQueryWithStatus(getItemRef, () =>
+              id() ? { id: id()! } : 'skip',
+            );
+            plainData = createQuery(getItemRef, () =>
+              id() ? { id: id()! } : 'skip',
+            );
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
@@ -124,7 +134,9 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
 
     // Null query result marks status as 'success' rather than loading!
     calls.onUpdate[0]!.emit(null);
+    flushSignals();
     calls.onUpdate[1]!.emit(null);
+    flushSignals();
     expect(statusObj.data()).toBeNull();
     expect(statusObj.status()).toBe('success');
     expect(statusObj.isLoading()).toBe(false);
@@ -135,6 +147,7 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
     expect(calls.onUpdate[0]!.unsubscribed).toBe(true);
     expect(statusObj.status()).toBe('skipped');
     expect(statusObj.data()).toBeUndefined();
+
     expect(calls.query).toHaveLength(0);
 
     dispose();
@@ -146,14 +159,16 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
 
     let firstReadData: string[] | undefined;
     const dispose1 = createRoot(dispose => {
-      <ConvexProvider client={cachedHarness.client}>
-        {(() => {
-          const list = createQuery(futureListRef);
-          // Read immediately during synchronous setup (before createRoot returns).
-          firstReadData = list();
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={cachedHarness.client}>
+          {(() => {
+            const list = createQuery(futureListRef);
+            // Read immediately during synchronous setup (before createRoot returns).
+            firstReadData = list();
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
     expect(firstReadData).toEqual(['cached-row']);
@@ -170,21 +185,23 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
     let firstReadError!: Error | null;
     let firstReadThrows = false;
     const dispose2 = createRoot(dispose => {
-      <ConvexProvider client={errorHarness.client}>
-        {(() => {
-          const status = createQueryWithStatus(getItemRef, { id: 'missing' });
-          firstReadStatus = status.status();
-          firstReadIsError = status.isError();
-          firstReadError = status.error();
-          const q = createQuery(getItemRef, { id: 'missing' });
-          try {
-            q();
-          } catch (err) {
-            firstReadThrows = err === cachedErr;
-          }
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={errorHarness.client}>
+          {(() => {
+            const status = createQueryWithStatus(getItemRef, { id: 'missing' });
+            firstReadStatus = status.status();
+            firstReadIsError = status.isError();
+            firstReadError = status.error();
+            const q = createQuery(getItemRef, { id: 'missing' });
+            try {
+              q();
+            } catch (err) {
+              firstReadThrows = err === cachedErr;
+            }
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
     expect(firstReadStatus).toBe('error');
@@ -199,15 +216,17 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
     let ssrSkipped = false;
     let ssrLoading = true;
     const dispose3 = createRoot(dispose => {
-      <ConvexProvider client={ssrHarness.client}>
-        {(() => {
-          const status = createQueryWithStatus(getItemRef, 'skip');
-          ssrStatus = status.status();
-          ssrSkipped = status.isSkipped();
-          ssrLoading = status.isLoading();
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={ssrHarness.client}>
+          {(() => {
+            const status = createQueryWithStatus(getItemRef, 'skip');
+            ssrStatus = status.status();
+            ssrSkipped = status.isSkipped();
+            ssrLoading = status.isLoading();
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
     expect(ssrStatus).toBe('skipped');
@@ -216,34 +235,36 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
     dispose3();
   });
 
-  test('createQuery preserves ConvexError and throws on read for ErrorBoundary', () => {
+  test('createQuery preserves ConvexError and throws on read for Errored', async () => {
     const { client, calls } = createMockConvexClient();
     const caught: unknown[] = [];
 
     const FailingChild = () => {
       const value = createQuery(getItemRef, { id: 'err' });
-      createEffect(() => {
-        value();
-      });
-      return null;
+      return <>{value()}</>;
     };
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        <ErrorBoundary
-          fallback={err => {
-            caught.push(err);
-            return null;
-          }}
-        >
-          <FailingChild />
-        </ErrorBoundary>
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          <Errored
+            fallback={err => {
+              caught.push(err());
+              return null;
+            }}
+          >
+            <Loading fallback={null}>
+              <FailingChild />
+            </Loading>
+          </Errored>
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
     const convexErr = new ConvexError({ message: 'Forbidden' });
     calls.onUpdate[0]!.emitError(convexErr);
+    await flush();
 
     expect(caught).toEqual([convexErr]);
     expect(caught[0]).toBeInstanceOf(ConvexError);
@@ -268,13 +289,15 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
     let plainQuery!: ReturnType<typeof createQuery<BigIntQuery>>;
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        {(() => {
-          status = createQueryWithStatus(bigIntRef, argValue);
-          plainQuery = createQuery(bigIntRef, argValue);
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            status = createQueryWithStatus(bigIntRef, argValue);
+            plainQuery = createQuery(bigIntRef, argValue);
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
@@ -293,8 +316,9 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
     expect(status.error()).toBeNull();
     expect(calls.onUpdate).toHaveLength(2);
 
-    calls.onUpdate[0]!.emit('ok-status');
-    calls.onUpdate[1]!.emit('ok-plain');
+    calls.onUpdate[0]!.emit('ok-plain');
+    calls.onUpdate[1]!.emit('ok-status');
+    await flush();
     expect(status.status()).toBe('success');
     expect(status.data()).toBe('ok-status');
     expect(plainQuery()).toBe('ok-plain');
@@ -320,12 +344,14 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
 
     let status!: ReturnType<typeof createQueryWithStatus<GetItemQuery>>;
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        {(() => {
-          status = createQueryWithStatus(getItemRef, { id: '1' });
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            status = createQueryWithStatus(getItemRef, { id: '1' });
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
@@ -359,23 +385,25 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
     };
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        <ErrorBoundary
-          fallback={err => {
-            boundaryErrors.push(err);
-            return null;
-          }}
-        >
-          <Reader />
-        </ErrorBoundary>
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          <Errored
+            fallback={err => {
+              boundaryErrors.push(err());
+              return null;
+            }}
+          >
+            <Reader />
+          </Errored>
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
     expect(postsStatus.isSkipped()).toBe(true);
     expect(calls.onUpdate).toHaveLength(1);
 
-    // Upstream user query errors -> dependent status reports error without tripping ErrorBoundary.
+    // Upstream user query errors -> dependent status reports error without tripping Errored.
     calls.onUpdate[0]!.emitError(new Error('upstream user failed'));
     await flush();
     expect(boundaryErrors).toEqual([]);
@@ -389,6 +417,7 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
     expect(calls.onUpdate).toHaveLength(2);
     expect(calls.onUpdate[1]!.args).toEqual({ userId: 'u1' });
     calls.onUpdate[1]!.emit(['post-1']);
+    flushSignals();
     expect(postsStatus.status()).toBe('success');
     expect(postsStatus.data()).toEqual(['post-1']);
 
@@ -410,57 +439,65 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
     let val2!: () => string | undefined;
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={harness.client}>
-        {(() => {
-          val1 = createQuery(q1);
-          val2 = createQuery(q2);
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={harness.client}>
+          {(() => {
+            val1 = createQuery(q1);
+            val2 = createQuery(q2);
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
     expect(val1()).toBe('from-first');
-    expect(val2()).toBeUndefined();
+    expect(val2).toThrow(NotReadyError);
     dispose();
   });
 
-  test('hides previous record data synchronously as soon as reactive args change', async () => {
+  test('hides previous status data when changed args commit', async () => {
     const { client, calls } = createMockConvexClient();
     const [recordId, setRecordId] = createSignal('rec-a');
     let queryStatus!: ReturnType<typeof createQueryWithStatus<GetItemQuery>>;
     let readValue!: () => string | null | undefined;
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        {(() => {
-          queryStatus = createQueryWithStatus(getItemRef, () => ({
-            id: recordId(),
-          }));
-          readValue = createQuery(getItemRef, () => ({ id: recordId() }));
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            queryStatus = createQueryWithStatus(getItemRef, () => ({
+              id: recordId(),
+            }));
+            readValue = createQuery(getItemRef, () => ({ id: recordId() }));
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
     calls.onUpdate[0]!.emit('record-A');
+    flushSignals();
     calls.onUpdate[1]!.emit('record-A');
+    await flush();
     expect(queryStatus.data()).toBe('record-A');
     expect(queryStatus.status()).toBe('success');
     expect(readValue()).toBe('record-A');
 
-    // Synchronously right after updating signal (BEFORE any flush / effect rerun):
-    // previous record A must immediately be hidden while B loads!
+    // A status consumer must see loading for B at the Solid commit boundary.
     setRecordId('rec-b');
+    flushSignals();
     expect(queryStatus.data()).toBeUndefined();
     expect(queryStatus.status()).toBe('loading');
-    expect(readValue()).toBeUndefined();
+    expect(readValue()).toBe('record-A');
 
     await flush();
     expect(calls.onUpdate).toHaveLength(4);
     calls.onUpdate[2]!.emit('record-B');
+    flushSignals();
     calls.onUpdate[3]!.emit('record-B');
+    await flush();
     expect(queryStatus.data()).toBe('record-B');
     expect(readValue()).toBe('record-B');
 
@@ -470,16 +507,18 @@ describe('createQuery & createQueryWithStatus reactive behavior', () => {
   test('compile-time enforcement requires args when query declares required args', () => {
     const { client } = createMockConvexClient();
     createRoot(dispose => {
-      <ConvexProvider client={client}>
-        {(() => {
-          // @ts-expect-error getItemRef requires `{ id: string }` or `'skip'`
-          createQuery(getItemRef);
-          // Zero-arg query allows omitted args
-          createQuery(futureListRef);
-          createQuery(futureListRef, 'skip');
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            // @ts-expect-error getItemRef requires `{ id: string }` or `'skip'`
+            createQuery(getItemRef);
+            // Zero-arg query allows omitted args
+            createQuery(futureListRef);
+            createQuery(futureListRef, 'skip');
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       dispose();
     });
   });

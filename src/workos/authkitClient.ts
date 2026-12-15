@@ -3,7 +3,7 @@ import type {
   RefreshError,
   User,
 } from '@workos-inc/authkit-js';
-import { batch, createSignal } from 'solid-js';
+import { createSignal, flush } from 'solid-js';
 import type {
   CreateWorkOSAuthKitAdapterOptions,
   WorkOSAuthKitAdapter,
@@ -96,11 +96,9 @@ export function createWorkOSAuthKitAdapter(
     sessionEpoch += 1;
     lastExplicitOrgToken = null;
     lastExplicitOrgId = undefined;
-    batch(() => {
-      setUser(null);
-      setOrganizationId(undefined);
-      setRole(undefined);
-    });
+    setUser(null);
+    setOrganizationId(undefined);
+    setRole(undefined);
   };
 
   const applyClaimsFromToken = (
@@ -119,21 +117,19 @@ export function createWorkOSAuthKitAdapter(
       explicitOrgId ??
       (accessToken === lastExplicitOrgToken ? lastExplicitOrgId : undefined);
 
-    batch(() => {
-      if (!getClaimsFn) {
-        setOrganizationId(fallbackOrgId);
-        setRole(undefined);
-        return;
-      }
-      try {
-        const claims = getClaimsFn(accessToken);
-        setOrganizationId(explicitOrgId ?? claims.org_id ?? fallbackOrgId);
-        setRole(claims.role ?? claims.roles?.[0]);
-      } catch {
-        setOrganizationId(fallbackOrgId);
-        setRole(undefined);
-      }
-    });
+    if (!getClaimsFn) {
+      setOrganizationId(fallbackOrgId);
+      setRole(undefined);
+      return;
+    }
+    try {
+      const claims = getClaimsFn(accessToken);
+      setOrganizationId(explicitOrgId ?? claims.org_id ?? fallbackOrgId);
+      setRole(claims.role ?? claims.roles?.[0]);
+    } catch {
+      setOrganizationId(fallbackOrgId);
+      setRole(undefined);
+    }
   };
 
   const hydrateCurrentSession = async (instance: WorkOSClient) => {
@@ -150,12 +146,10 @@ export function createWorkOSAuthKitAdapter(
     try {
       const token = await instance.getAccessToken();
       if (!disposed && myEpoch === sessionEpoch) {
-        batch(() => {
-          setUser(currentUser);
-          if (token) {
-            applyClaimsFromToken(token);
-          }
-        });
+        setUser(currentUser);
+        if (token) {
+          applyClaimsFromToken(token);
+        }
       }
     } catch (error) {
       if (!disposed && myEpoch === sessionEpoch) {
@@ -196,27 +190,26 @@ export function createWorkOSAuthKitAdapter(
                 stopReArmedAutoRefresh();
               } else {
                 sessionEpoch += 1;
-                batch(() => {
-                  setUser(params.user);
-                  applyClaimsFromToken(
-                    params.accessToken,
-                    params.organizationId,
-                  );
-                });
+                setUser(params.user);
+                applyClaimsFromToken(params.accessToken, params.organizationId);
               }
-              userCallbacks?.onRedirectCallback?.(params);
+              if (userCallbacks?.onRedirectCallback) {
+                flush();
+                userCallbacks.onRedirectCallback(params);
+              }
             },
             onRefresh: res => {
               if (disposed) {
                 stopReArmedAutoRefresh();
               } else {
                 sessionEpoch += 1;
-                batch(() => {
-                  setUser(res.user);
-                  applyClaimsFromToken(res.accessToken, res.organizationId);
-                });
+                setUser(res.user);
+                applyClaimsFromToken(res.accessToken, res.organizationId);
               }
-              userCallbacks?.onRefresh?.(res);
+              if (userCallbacks?.onRefresh) {
+                flush();
+                userCallbacks.onRefresh(res);
+              }
             },
             onRefreshFailure: args => {
               if (disposed) {
@@ -224,7 +217,10 @@ export function createWorkOSAuthKitAdapter(
               } else {
                 clearSessionState();
               }
-              userCallbacks?.onRefreshFailure?.(args);
+              if (userCallbacks?.onRefreshFailure) {
+                flush();
+                userCallbacks.onRefreshFailure(args);
+              }
             },
           });
 
@@ -266,10 +262,8 @@ export function createWorkOSAuthKitAdapter(
         return null;
       }
       if (myEpoch === sessionEpoch) {
-        batch(() => {
-          setUser(instance.getUser());
-          applyClaimsFromToken(token);
-        });
+        setUser(instance.getUser());
+        applyClaimsFromToken(token);
       }
       return token;
     } catch (error) {

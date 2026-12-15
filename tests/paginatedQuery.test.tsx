@@ -1,12 +1,15 @@
+import { flush as flushSignals } from 'solid-js';
+import { mount } from './harness/mount.js';
 import { describe, expect, test } from 'bun:test';
 import type {
   FunctionReference,
   PaginationOptions,
   PaginationResult,
 } from 'convex/server';
-import { createEffect, createRoot, createSignal } from 'solid-js';
+import { createTrackedEffect, createRoot, createSignal } from 'solid-js';
 import { createPaginatedQuery } from '../src/paginatedQuery.js';
 import { ConvexProvider } from '../src/provider.js';
+import { createQuery } from '../src/query.js';
 import { createMockConvexClient } from './helpers.js';
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -39,16 +42,18 @@ describe('createPaginatedQuery', () => {
     let page!: ReturnType<typeof createPaginatedQuery<ListMessagesQuery>>;
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        {(() => {
-          page = createPaginatedQuery(
-            listMessagesRef,
-            { channel: 'general' },
-            { initialNumItems: 5 },
-          );
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            page = createPaginatedQuery(
+              listMessagesRef,
+              { channel: 'general' },
+              { initialNumItems: 5 },
+            );
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
@@ -60,6 +65,7 @@ describe('createPaginatedQuery', () => {
     expect(page.results()).toEqual([]);
 
     calls.onPaginatedUpdate[0]!.emit([{ id: '1', body: 'hi' }], 'CanLoadMore');
+    flushSignals();
     expect(page.status()).toBe('CanLoadMore');
     expect(page.isLoading()).toBe(false);
     expect(page.results()).toEqual([{ id: '1', body: 'hi' }]);
@@ -74,6 +80,7 @@ describe('createPaginatedQuery', () => {
       ],
       'Exhausted',
     );
+    flushSignals();
     expect(page.status()).toBe('Exhausted');
     expect(page.loadMore(5)).toBe(false);
 
@@ -87,20 +94,23 @@ describe('createPaginatedQuery', () => {
     let page!: ReturnType<typeof createPaginatedQuery<ListMessagesQuery>>;
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        {(() => {
-          page = createPaginatedQuery(
-            listMessagesRef,
-            () => (channel() ? { channel: channel()! } : 'skip'),
-            { initialNumItems: 10 },
-          );
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            page = createPaginatedQuery(
+              listMessagesRef,
+              () => (channel() ? { channel: channel()! } : 'skip'),
+              { initialNumItems: 10 },
+            );
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
     calls.onPaginatedUpdate[0]!.emit([{ id: '1', body: 'a1' }], 'CanLoadMore');
+    flushSignals();
     const retainedLoadMore = page.loadMore;
 
     // Switching args invalidates old subscription and resets state.
@@ -131,20 +141,23 @@ describe('createPaginatedQuery', () => {
     const errHarness = createMockConvexClient();
     let errPage!: ReturnType<typeof createPaginatedQuery<ListMessagesQuery>>;
     const disposeErr = createRoot(dispose => {
-      <ConvexProvider client={errHarness.client}>
-        {(() => {
-          errPage = createPaginatedQuery(
-            listMessagesRef,
-            { channel: 'err' },
-            { initialNumItems: 5 },
-          );
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={errHarness.client}>
+          {(() => {
+            errPage = createPaginatedQuery(
+              listMessagesRef,
+              { channel: 'err' },
+              { initialNumItems: 5 },
+            );
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
     const boom = new Error('InvalidCursor');
     errHarness.calls.onPaginatedUpdate[0]!.emitError(boom);
+    flushSignals();
     expect(errPage.isError()).toBe(true);
     expect(errPage.error()).toBe(boom);
     expect(errPage.isLoading()).toBe(false);
@@ -156,16 +169,18 @@ describe('createPaginatedQuery', () => {
     });
     let oldPage!: ReturnType<typeof createPaginatedQuery<ListMessagesQuery>>;
     const disposeOld = createRoot(dispose => {
-      <ConvexProvider client={oldHarness.client}>
-        {(() => {
-          oldPage = createPaginatedQuery(
-            listMessagesRef,
-            { channel: 'old' },
-            { initialNumItems: 5 },
-          );
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={oldHarness.client}>
+          {(() => {
+            oldPage = createPaginatedQuery(
+              listMessagesRef,
+              { channel: 'old' },
+              { initialNumItems: 5 },
+            );
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
     expect(oldPage.isError()).toBe(true);
@@ -178,16 +193,18 @@ describe('createPaginatedQuery', () => {
     const ssrHarness = createMockConvexClient({ disabled: true });
     let ssrPage!: ReturnType<typeof createPaginatedQuery<ListMessagesQuery>>;
     const disposeSsr = createRoot(dispose => {
-      <ConvexProvider client={ssrHarness.client}>
-        {(() => {
-          ssrPage = createPaginatedQuery(
-            listMessagesRef,
-            { channel: 'ssr' },
-            { initialNumItems: 5 },
-          );
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={ssrHarness.client}>
+          {(() => {
+            ssrPage = createPaginatedQuery(
+              listMessagesRef,
+              { channel: 'ssr' },
+              { initialNumItems: 5 },
+            );
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
     expect(ssrPage.status()).toBe('LoadingFirstPage');
@@ -203,31 +220,34 @@ describe('createPaginatedQuery', () => {
     let immediateLoadMoreResult = false;
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        {(() => {
-          page = createPaginatedQuery(
-            listMessagesRef,
-            () =>
-              ({
-                channel: 'general',
-                // Extra runtime paginationOpts passed through an existing object must be stripped.
-                paginationOpts: { cursor: cursor(), numItems: 5 },
-              }) as unknown as { channel: string },
-            { initialNumItems: 5 },
-          );
-          createEffect(() => {
-            if (page.status() === 'CanLoadMore') {
-              immediateLoadMoreResult = page.loadMore(5);
-            }
-          });
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            page = createPaginatedQuery(
+              listMessagesRef,
+              () =>
+                ({
+                  channel: 'general',
+                  // Extra runtime paginationOpts passed through an existing object must be stripped.
+                  paginationOpts: { cursor: cursor(), numItems: 5 },
+                }) as unknown as { channel: string },
+              { initialNumItems: 5 },
+            );
+            createTrackedEffect(() => {
+              if (page.status() === 'CanLoadMore') {
+                immediateLoadMoreResult = page.loadMore(5);
+              }
+            });
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
     expect(calls.onPaginatedUpdate[0]!.args).toEqual({ channel: 'general' });
     calls.onPaginatedUpdate[0]!.emit([{ id: '1', body: 'hi' }], 'CanLoadMore');
+    flushSignals();
     expect(immediateLoadMoreResult).toBe(true);
     expect(calls.onPaginatedUpdate[0]!.loadMoreCalls).toEqual([5]);
 
@@ -258,19 +278,22 @@ describe('createPaginatedQuery', () => {
     let page!: ReturnType<typeof createPaginatedQuery<BigIntPaginatedQuery>>;
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        {(() => {
-          page = createPaginatedQuery(bigIntPaginatedRef, queryArgs, {
-            initialNumItems: 5,
-          });
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            page = createPaginatedQuery(bigIntPaginatedRef, queryArgs, {
+              initialNumItems: 5,
+            });
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
     expect(calls.onPaginatedUpdate).toHaveLength(1);
     calls.onPaginatedUpdate[0]!.emit([{ id: '1', body: 'ok' }], 'CanLoadMore');
+    flushSignals();
     expect(page.results()).toEqual([{ id: '1', body: 'ok' }]);
 
     setQueryArgs({ count: 2n ** 64n });
@@ -292,6 +315,7 @@ describe('createPaginatedQuery', () => {
       [{ id: '2', body: 'recovered' }],
       'Exhausted',
     );
+    flushSignals();
     expect(page.results()).toEqual([{ id: '2', body: 'recovered' }]);
 
     dispose();
@@ -308,26 +332,28 @@ describe('createPaginatedQuery', () => {
     let page!: ReturnType<typeof createPaginatedQuery<ListMessagesQuery>>;
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        {(() => {
-          page = createPaginatedQuery(
-            listMessagesRef,
-            () => {
-              const current = selection();
-              return current ? { channel: current.channel } : 'skip';
-            },
-            () => {
-              optionsEvaluations += 1;
-              const current = selection();
-              if (!current) {
-                throw new Error('options read while skipped');
-              }
-              return { initialNumItems: current.pageSize };
-            },
-          );
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            page = createPaginatedQuery(
+              listMessagesRef,
+              () => {
+                const current = selection();
+                return current ? { channel: current.channel } : 'skip';
+              },
+              () => {
+                optionsEvaluations += 1;
+                const current = selection();
+                if (!current) {
+                  throw new Error('options read while skipped');
+                }
+                return { initialNumItems: current.pageSize };
+              },
+            );
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
@@ -355,32 +381,35 @@ describe('createPaginatedQuery', () => {
     let page!: ReturnType<typeof createPaginatedQuery<ListMessagesQuery>>;
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        {(() => {
-          page = createPaginatedQuery(
-            listMessagesRef,
-            () => {
-              if (!active()) return 'skip';
-              if (shouldThrowArgs()) {
-                throw new Error('upstream query failed');
-              }
-              return { channel: 'general' };
-            },
-            () => {
-              if (shouldThrowOpts()) {
-                throw new Error('bad options accessor');
-              }
-              return { initialNumItems: 10 };
-            },
-          );
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            page = createPaginatedQuery(
+              listMessagesRef,
+              () => {
+                if (!active()) return 'skip';
+                if (shouldThrowArgs()) {
+                  throw new Error('upstream query failed');
+                }
+                return { channel: 'general' };
+              },
+              () => {
+                if (shouldThrowOpts()) {
+                  throw new Error('bad options accessor');
+                }
+                return { initialNumItems: 10 };
+              },
+            );
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
     expect(calls.onPaginatedUpdate).toHaveLength(1);
     calls.onPaginatedUpdate[0]!.emit([{ id: '1', body: 'hi' }], 'CanLoadMore');
+    flushSignals();
     expect(page.results()).toEqual([{ id: '1', body: 'hi' }]);
 
     // Args getter throws -> publishes via error() and recovers when cleared.
@@ -419,16 +448,18 @@ describe('createPaginatedQuery', () => {
     let page!: ReturnType<typeof createPaginatedQuery<ListMessagesQuery>>;
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        {(() => {
-          page = createPaginatedQuery(
-            listMessagesRef,
-            () => ({ channel: channel() }),
-            { initialNumItems: 5 },
-          );
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            page = createPaginatedQuery(
+              listMessagesRef,
+              () => ({ channel: channel() }),
+              { initialNumItems: 5 },
+            );
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
@@ -436,11 +467,13 @@ describe('createPaginatedQuery', () => {
       [{ id: '1', body: 'room-a' }],
       'CanLoadMore',
     );
+    flushSignals();
     expect(page.results()).toEqual([{ id: '1', body: 'room-a' }]);
 
-    // Synchronously right after switching channel (before createEffect resets):
+    // Synchronously right after switching channel (when the argument update commits):
     // previous results are hidden and loadMore refuses to target room-a!
     setChannel('room-b');
+    flushSignals();
     expect(page.results()).toEqual([]);
     expect(page.status()).toBe('LoadingFirstPage');
     expect(page.loadMore(5)).toBe(false);
@@ -452,6 +485,7 @@ describe('createPaginatedQuery', () => {
       [{ id: '2', body: 'room-b' }],
       'CanLoadMore',
     );
+    flushSignals();
     expect(page.results()).toEqual([{ id: '2', body: 'room-b' }]);
     expect(page.loadMore(5)).toBe(true);
     expect(calls.onPaginatedUpdate[1]!.loadMoreCalls).toEqual([5]);
@@ -462,18 +496,62 @@ describe('createPaginatedQuery', () => {
   test('compile-time rejects non-paginated queries', () => {
     const { client } = createMockConvexClient();
     createRoot(dispose => {
-      <ConvexProvider client={client}>
-        {(() => {
-          createPaginatedQuery(
-            // @ts-expect-error non-paginated query missing paginationOpts/PaginationResult
-            nonPaginatedRef,
-            { id: '1' },
-            { initialNumItems: 5 },
-          );
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            createPaginatedQuery(
+              // @ts-expect-error non-paginated query missing paginationOpts/PaginationResult
+              nonPaginatedRef,
+              { id: '1' },
+              { initialNumItems: 5 },
+            );
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       dispose();
     });
   });
 });
+
+test.each(['args', 'options'] as const)(
+  'waits for native async data in pagination %s',
+  async input => {
+    const { client, calls } = createMockConvexClient();
+    let page!: ReturnType<typeof createPaginatedQuery<ListMessagesQuery>>;
+    const dispose = createRoot(dispose => {
+      mount(() => (
+        <ConvexProvider client={client}>
+          {(() => {
+            const channel = createQuery(nonPaginatedRef, { id: 'settings' });
+            page = createPaginatedQuery(
+              listMessagesRef,
+              input === 'args'
+                ? () => ({ channel: channel() ?? 'general' })
+                : { channel: 'general' },
+              input === 'options'
+                ? () => ({ initialNumItems: channel()?.length ?? 0 })
+                : { initialNumItems: 4 },
+            );
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
+      return dispose;
+    });
+
+    expect(page.isLoading()).toBe(true);
+    expect(page.isSkipped()).toBe(false);
+    expect(page.error()).toBeNull();
+    expect(calls.onPaginatedUpdate).toHaveLength(0);
+
+    calls.onUpdate[0]!.emit('tech');
+    await flush();
+    expect(calls.onPaginatedUpdate).toHaveLength(1);
+    expect(calls.onPaginatedUpdate[0]!.args).toEqual({
+      channel: input === 'args' ? 'tech' : 'general',
+    });
+    expect(calls.onPaginatedUpdate[0]!.options).toEqual({ initialNumItems: 4 });
+    dispose();
+  },
+);

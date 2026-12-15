@@ -1,3 +1,4 @@
+import { mount } from './harness/mount.js';
 import { describe, expect, test } from 'bun:test';
 import { createRoot, onCleanup } from 'solid-js';
 import {
@@ -42,17 +43,19 @@ describe('Auth control-flow components', () => {
     };
 
     const dispose = createRoot(dispose => {
-      <ConvexProviderWithAuth client={client} useAuth={bridge.useAuth}>
-        <AuthLoading>
-          <LoadingChild />
-        </AuthLoading>
-        <Authenticated>
-          <AuthedChild />
-        </Authenticated>
-        <Unauthenticated>
-          <UnauthedChild />
-        </Unauthenticated>
-      </ConvexProviderWithAuth>;
+      mount(() => (
+        <ConvexProviderWithAuth client={client} useAuth={bridge.useAuth}>
+          <AuthLoading>
+            <LoadingChild />
+          </AuthLoading>
+          <Authenticated>
+            <AuthedChild />
+          </Authenticated>
+          <Unauthenticated>
+            <UnauthedChild />
+          </Unauthenticated>
+        </ConvexProviderWithAuth>
+      ));
       return dispose;
     });
 
@@ -99,17 +102,19 @@ describe('Auth control-flow components', () => {
     };
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        <AuthLoading>
-          <Probe name="loading" />
-        </AuthLoading>
-        <Authenticated>
-          <Probe name="authed" />
-        </Authenticated>
-        <Unauthenticated>
-          <Probe name="unauthed" />
-        </Unauthenticated>
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          <AuthLoading>
+            <Probe name="loading" />
+          </AuthLoading>
+          <Authenticated>
+            <Probe name="authed" />
+          </Authenticated>
+          <Unauthenticated>
+            <Probe name="unauthed" />
+          </Unauthenticated>
+        </ConvexProvider>
+      ));
       return dispose;
     });
 

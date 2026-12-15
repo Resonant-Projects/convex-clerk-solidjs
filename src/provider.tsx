@@ -1,13 +1,16 @@
 import type { ConvexClient } from 'convex/browser';
 import {
+  NotReadyError,
   Show,
   createEffect,
   createMemo,
   createSignal,
   onCleanup,
+  onSettled,
   untrack,
 } from 'solid-js';
-import type { Component, JSX } from 'solid-js';
+import type { Component } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import {
   ConvexAuthContext,
   ConvexClientContext,
@@ -59,18 +62,20 @@ function reportAuthError(
  */
 export const ConvexProvider: Component<ConvexProviderProps> = props => {
   const validClient = createMemo(() => {
-    assertValidConvexClient(props.client, 'ConvexProvider');
-    return props.client;
+    const client = props.client;
+    assertValidConvexClient(client, 'ConvexProvider');
+    return client;
   });
+  untrack(validClient);
 
   return (
     <Show when={validClient()} keyed>
       {currentClient => (
-        <ConvexClientContext.Provider value={currentClient}>
-          <ConvexAuthContext.Provider value={DEFAULT_UNAUTHENTICATED_STATE}>
+        <ConvexClientContext value={currentClient}>
+          <ConvexAuthContext value={DEFAULT_UNAUTHENTICATED_STATE}>
             {props.children}
-          </ConvexAuthContext.Provider>
-        </ConvexClientContext.Provider>
+          </ConvexAuthContext>
+        </ConvexClientContext>
       )}
     </Show>
   );
@@ -90,26 +95,28 @@ interface ScopedBackendAuthState {
   status: boolean | null;
 }
 
-function safeReadBridgeFlags(bridge: AuthBridgeState): {
-  isLoading: boolean;
-  isAuthenticated: boolean;
-  sessionKey: string | null | undefined;
-  ok: boolean;
-} {
+type BridgeFlags =
+  | { kind: 'loading' }
+  | { kind: 'error'; error: unknown }
+  | {
+      kind: 'ready';
+      isAuthenticated: boolean;
+      sessionKey: string | null | undefined;
+    };
+
+function readBridgeFlags(bridge: AuthBridgeState): BridgeFlags {
   try {
+    if (bridge.isLoading()) return { kind: 'loading' };
+    const isAuthenticated = bridge.isAuthenticated();
     return {
-      isLoading: bridge.isLoading(),
-      isAuthenticated: bridge.isAuthenticated(),
-      sessionKey: bridge.sessionKey?.(),
-      ok: true,
+      kind: 'ready',
+      isAuthenticated,
+      sessionKey: isAuthenticated ? bridge.sessionKey?.() : undefined,
     };
-  } catch {
-    return {
-      isLoading: false,
-      isAuthenticated: false,
-      sessionKey: undefined,
-      ok: false,
-    };
+  } catch (error) {
+    return error instanceof NotReadyError
+      ? { kind: 'loading' }
+      : { kind: 'error', error };
   }
 }
 
@@ -128,8 +135,8 @@ export const ConvexProviderWithAuth: Component<
   let activeClient: ConvexClient | null = null;
 
   const validClient = createMemo(() => {
-    assertValidConvexClient(props.client, 'ConvexProviderWithAuth');
     const nextClient = props.client;
+    assertValidConvexClient(nextClient, 'ConvexProviderWithAuth');
 
     if (mountedClient && mountedClient !== nextClient) {
       const prevClient = mountedClient;
@@ -137,8 +144,8 @@ export const ConvexProviderWithAuth: Component<
       untrack(() => {
         clearConvexClientAuth(prevClient);
         activeClient = null;
-        const flags = auth ? safeReadBridgeFlags(auth) : null;
-        if (!flags?.ok || flags.isLoading || !flags.isAuthenticated) {
+        const flags = auth ? readBridgeFlags(auth) : null;
+        if (flags?.kind !== 'ready' || !flags.isAuthenticated) {
           clearConvexClientAuth(nextClient);
           activeClient = nextClient;
         }
@@ -148,19 +155,25 @@ export const ConvexProviderWithAuth: Component<
     return nextClient;
   });
   // Validate initial client and useAuth eagerly at mount before setting up state.
-  const initialClient = validClient();
+  const initialClient = untrack(validClient);
+  const useAuth = untrack(() => props.useAuth);
+  const report = (error: unknown) =>
+    reportAuthError(
+      untrack(() => props.onAuthError),
+      error,
+    );
 
-  if (typeof props.useAuth !== 'function') {
+  if (typeof useAuth !== 'function') {
     throw new Error(
       'ConvexProviderWithAuth: `useAuth` must be a hook function returning AuthBridgeState.',
     );
   }
 
   try {
-    auth = props.useAuth();
+    auth = useAuth();
   } catch (error) {
     console.error('Error initializing Convex auth bridge:', error);
-    reportAuthError(props.onAuthError, error);
+    report(error);
   }
 
   mountedClient = initialClient;
@@ -211,159 +224,164 @@ export const ConvexProviderWithAuth: Component<
     resetSignedOutState(initialClient, { clearSnapshot: true });
   }
 
-  createEffect(() => {
-    const currentClient = validClient();
+  createEffect(
+    () => {
+      const client = validClient();
+      if (!auth) return { kind: 'absent' as const, client };
 
-    if (activeClient && activeClient !== currentClient) {
-      clearConvexClientAuth(activeClient);
-      activeClient = null;
-    }
+      const flags = readBridgeFlags(auth);
+      if (flags.kind === 'error') return { ...flags, client };
 
-    if (!auth) {
-      if (activeClient !== currentClient) {
-        resetSignedOutState(currentClient, { clearSnapshot: true });
-      } else {
+      return {
+        kind: 'ready' as const,
+        bridge: auth,
+        client,
+        isLoading: flags.kind === 'loading',
+        isAuthenticated: flags.kind === 'ready' && flags.isAuthenticated,
+        sessionKey: flags.kind === 'ready' ? flags.sessionKey : undefined,
+        retryNonce: retryNonce(),
+      };
+    },
+    input => {
+      const { client: currentClient } = input;
+      if (activeClient && activeClient !== currentClient) {
+        clearConvexClientAuth(activeClient);
+        activeClient = null;
+      }
+
+      if (input.kind !== 'ready') {
+        if (input.kind === 'error') {
+          resetSignedOutState(currentClient, { clearSnapshot: true });
+          console.error('Error reading Convex auth state:', input.error);
+          report(input.error);
+        } else if (activeClient !== currentClient) {
+          resetSignedOutState(currentClient, { clearSnapshot: true });
+        }
+        return;
+      }
+
+      const {
+        bridge,
+        isLoading,
+        isAuthenticated,
+        sessionKey,
+        retryNonce: currentRetryNonce,
+      } = input;
+      if (
+        previousSnapshot &&
+        previousSnapshot.isLoading === isLoading &&
+        previousSnapshot.isAuthenticated === isAuthenticated &&
+        previousSnapshot.sessionKey === sessionKey &&
+        previousSnapshot.client === currentClient &&
+        previousSnapshot.retryNonce === currentRetryNonce
+      ) {
+        return;
+      }
+
+      previousSnapshot = {
+        isLoading,
+        isAuthenticated,
+        sessionKey,
+        client: currentClient,
+        retryNonce: currentRetryNonce,
+      };
+
+      if (isLoading) {
+        generation += 1;
+        hadFetchError = false;
+        activeClient = currentClient;
         setBackendAuthState({
           client: currentClient,
           sessionKey: undefined,
-          status: false,
+          status: null,
         });
+        return;
       }
-      return;
-    }
 
-    const bridge = auth;
+      if (!isAuthenticated) {
+        resetSignedOutState(currentClient, {
+          syncRetryNonce: currentRetryNonce,
+        });
+        return;
+      }
 
-    let isLoading: boolean;
-    let isAuthenticated: boolean;
-    let sessionKey: string | null | undefined;
-
-    try {
-      isLoading = bridge.isLoading();
-      isAuthenticated = bridge.isAuthenticated();
-      sessionKey = bridge.sessionKey?.();
-    } catch (error) {
-      resetSignedOutState(currentClient, { clearSnapshot: true });
-      console.error('Error reading Convex auth state:', error);
-      reportAuthError(props.onAuthError, error);
-      return;
-    }
-
-    const currentRetryNonce = retryNonce();
-
-    if (
-      previousSnapshot &&
-      previousSnapshot.isLoading === isLoading &&
-      previousSnapshot.isAuthenticated === isAuthenticated &&
-      previousSnapshot.sessionKey === sessionKey &&
-      previousSnapshot.client === currentClient &&
-      previousSnapshot.retryNonce === currentRetryNonce
-    ) {
-      return;
-    }
-
-    previousSnapshot = {
-      isLoading,
-      isAuthenticated,
-      sessionKey,
-      client: currentClient,
-      retryNonce: currentRetryNonce,
-    };
-
-    if (isLoading) {
-      generation += 1;
+      const isRetry = currentRetryNonce !== lastTriggeredRetryNonce;
+      lastTriggeredRetryNonce = currentRetryNonce;
+      const isClientSwitch =
+        lastAuthClient !== null && lastAuthClient !== currentClient;
+      const isSessionSwitch =
+        hasAuthenticatedSession && lastSessionKey !== sessionKey;
+      if (!hasAuthenticatedSession || isSessionSwitch || isClientSwitch) {
+        retryCount = 0;
+      }
+      hasAuthenticatedSession = true;
+      lastAuthClient = currentClient;
+      lastSessionKey = sessionKey;
       hadFetchError = false;
+
+      const myGen = ++generation;
       activeClient = currentClient;
+      let forceNextFetchRefresh = isSessionSwitch || isRetry;
+
+      // Immediately enter loading state so consumers unmount session-sensitive
+      // UI until Convex confirms the token for the new configuration.
       setBackendAuthState({
         client: currentClient,
-        sessionKey: undefined,
+        sessionKey,
         status: null,
       });
-      return;
-    }
 
-    if (!isAuthenticated) {
-      resetSignedOutState(currentClient, { syncRetryNonce: currentRetryNonce });
-      return;
-    }
-
-    const isRetry = currentRetryNonce !== lastTriggeredRetryNonce;
-    lastTriggeredRetryNonce = currentRetryNonce;
-    const isClientSwitch =
-      lastAuthClient !== null && lastAuthClient !== currentClient;
-    const isSessionSwitch =
-      hasAuthenticatedSession && lastSessionKey !== sessionKey;
-    if (!hasAuthenticatedSession || isSessionSwitch || isClientSwitch) {
-      retryCount = 0;
-    }
-    hasAuthenticatedSession = true;
-    lastAuthClient = currentClient;
-    lastSessionKey = sessionKey;
-    hadFetchError = false;
-
-    const myGen = ++generation;
-    activeClient = currentClient;
-    let forceNextFetchRefresh = isSessionSwitch || isRetry;
-
-    // Immediately enter loading state so consumers unmount session-sensitive
-    // UI until Convex confirms the token for the new configuration.
-    setBackendAuthState({
-      client: currentClient,
-      sessionKey,
-      status: null,
-    });
-
-    currentClient.setAuth(
-      async ({ forceRefreshToken }) => {
-        if (myGen !== generation) {
-          return null;
-        }
-        const shouldForce = forceRefreshToken || forceNextFetchRefresh;
-        forceNextFetchRefresh = false;
-
-        try {
-          const token = await bridge.fetchAccessToken({
-            forceRefreshToken: shouldForce,
-          });
+      currentClient.setAuth(
+        async ({ forceRefreshToken }) => {
           if (myGen !== generation) {
             return null;
           }
-          return token ?? null;
-        } catch (error) {
-          if (myGen === generation) {
-            hadFetchError = true;
-            reportAuthError(props.onAuthError, error);
+          const shouldForce = forceRefreshToken || forceNextFetchRefresh;
+          forceNextFetchRefresh = false;
+
+          try {
+            const token = await untrack(() =>
+              bridge.fetchAccessToken({ forceRefreshToken: shouldForce }),
+            );
+            if (myGen !== generation) {
+              return null;
+            }
+            return token ?? null;
+          } catch (error) {
+            if (myGen === generation) {
+              hadFetchError = true;
+              report(error);
+            }
+            return null;
           }
-          return null;
-        }
-      },
-      backendConfirmed => {
-        if (myGen !== generation) {
-          return;
-        }
-        if (backendConfirmed) {
-          hadFetchError = false;
-          retryCount = 0;
-        }
-        setBackendAuthState({
-          client: currentClient,
-          sessionKey,
-          status: backendConfirmed,
-        });
-      },
-    );
-  });
+        },
+        backendConfirmed => {
+          if (myGen !== generation) {
+            return;
+          }
+          if (backendConfirmed) {
+            hadFetchError = false;
+            retryCount = 0;
+          }
+          setBackendAuthState({
+            client: currentClient,
+            sessionKey,
+            status: backendConfirmed,
+          });
+        },
+      );
+    },
+  );
 
   if (auth) {
     const bridge = auth;
 
     const triggerBoundedRecovery = () => {
-      const flags = safeReadBridgeFlags(bridge);
+      const flags = readBridgeFlags(bridge);
       const currentEntry = backendAuthState();
       if (
         !hadFetchError ||
-        !flags.ok ||
-        flags.isLoading ||
+        flags.kind !== 'ready' ||
         !flags.isAuthenticated ||
         !currentEntry ||
         currentEntry.status !== false ||
@@ -385,38 +403,39 @@ export const ConvexProviderWithAuth: Component<
       }
     };
 
-    if (
-      typeof window !== 'undefined' &&
-      typeof window.addEventListener === 'function'
-    ) {
-      window.addEventListener('online', triggerBoundedRecovery);
-    }
-    if (
-      typeof document !== 'undefined' &&
-      typeof document.addEventListener === 'function'
-    ) {
-      document.addEventListener('visibilitychange', onVisibilityChange);
-    }
-
-    onCleanup(() => {
+    onSettled(() => {
       if (
         typeof window !== 'undefined' &&
-        typeof window.removeEventListener === 'function'
+        typeof window.addEventListener === 'function'
       ) {
-        window.removeEventListener('online', triggerBoundedRecovery);
+        window.addEventListener('online', triggerBoundedRecovery);
       }
       if (
         typeof document !== 'undefined' &&
-        typeof document.removeEventListener === 'function'
+        typeof document.addEventListener === 'function'
       ) {
-        document.removeEventListener('visibilitychange', onVisibilityChange);
+        document.addEventListener('visibilitychange', onVisibilityChange);
       }
+      return () => {
+        if (
+          typeof window !== 'undefined' &&
+          typeof window.removeEventListener === 'function'
+        ) {
+          window.removeEventListener('online', triggerBoundedRecovery);
+        }
+        if (
+          typeof document !== 'undefined' &&
+          typeof document.removeEventListener === 'function'
+        ) {
+          document.removeEventListener('visibilitychange', onVisibilityChange);
+        }
+      };
     });
   }
 
   onCleanup(() => {
     generation += 1;
-    clearConvexClientAuth(activeClient ?? props.client);
+    clearConvexClientAuth(activeClient ?? initialClient);
   });
 
   const createScopedAuthContext = (
@@ -426,14 +445,11 @@ export const ConvexProviderWithAuth: Component<
       if (!auth) {
         return false;
       }
-      const flags = safeReadBridgeFlags(auth);
-      if (!flags.ok) {
-        return false;
-      }
-      if (flags.isLoading) {
+      const flags = readBridgeFlags(auth);
+      if (flags.kind === 'loading') {
         return null;
       }
-      if (!flags.isAuthenticated) {
+      if (flags.kind === 'error' || !flags.isAuthenticated) {
         return false;
       }
       const entry = backendAuthState();
@@ -457,8 +473,8 @@ export const ConvexProviderWithAuth: Component<
         if (!auth || getStatusForClient() !== false) {
           return false;
         }
-        const flags = safeReadBridgeFlags(auth);
-        return flags.ok && !flags.isLoading && flags.isAuthenticated;
+        const flags = readBridgeFlags(auth);
+        return flags.kind === 'ready' && flags.isAuthenticated;
       },
     };
   };
@@ -466,13 +482,11 @@ export const ConvexProviderWithAuth: Component<
   return (
     <Show when={validClient()} keyed>
       {currentClient => (
-        <ConvexClientContext.Provider value={currentClient}>
-          <ConvexAuthContext.Provider
-            value={createScopedAuthContext(currentClient)}
-          >
+        <ConvexClientContext value={currentClient}>
+          <ConvexAuthContext value={createScopedAuthContext(currentClient)}>
             {props.children}
-          </ConvexAuthContext.Provider>
-        </ConvexClientContext.Provider>
+          </ConvexAuthContext>
+        </ConvexClientContext>
       )}
     </Show>
   );

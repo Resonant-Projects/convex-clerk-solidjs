@@ -1,5 +1,6 @@
 import type { ConvexClient } from 'convex/browser';
-import type { Component, JSX } from 'solid-js';
+import { type Component, untrack } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { type AuthBridgeState, ConvexProviderWithAuth } from '../index.js';
 import type { UseWorkOSAuth } from './types.js';
 
@@ -33,14 +34,15 @@ export interface ConvexProviderWithAuthKitProps {
 export const ConvexProviderWithAuthKit: Component<
   ConvexProviderWithAuthKitProps
 > = props => {
-  if (typeof props.useAuth !== 'function') {
+  const useAuth = untrack(() => props.useAuth);
+  if (typeof useAuth !== 'function') {
     throw new Error(
       'ConvexProviderWithAuthKit: `useAuth` must be a hook function returning WorkOSAuth.',
     );
   }
 
   const bridgeUseAuth = (): AuthBridgeState => {
-    const authkit = props.useAuth();
+    const authkit = useAuth();
     assertAccessor(authkit.isLoading, 'isLoading');
     assertAccessor(authkit.user, 'user');
     if (authkit.organizationId !== undefined) {

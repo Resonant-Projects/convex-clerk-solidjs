@@ -1,5 +1,6 @@
 import type { ConvexClient } from 'convex/browser';
-import type { Component, JSX } from 'solid-js';
+import { type Component, untrack } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import {
   type AuthBridgeState,
   ConvexProviderWithAuth,
@@ -29,14 +30,15 @@ export interface ConvexProviderWithClerkProps {
 export const ConvexProviderWithClerk: Component<
   ConvexProviderWithClerkProps
 > = props => {
-  if (typeof props.useAuth !== 'function') {
+  const useAuth = untrack(() => props.useAuth);
+  if (typeof useAuth !== 'function') {
     throw new Error(
       "ConvexProviderWithClerk: `useAuth` must be Clerk's useAuth hook from @resonant-projects/clerk-solidjs.",
     );
   }
 
   const bridgeUseAuth = (): AuthBridgeState => {
-    const clerk = props.useAuth();
+    const clerk = useAuth();
 
     return {
       isLoading: () => !safeAuthAccess(clerk.isLoaded),
