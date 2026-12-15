@@ -1,5 +1,7 @@
+import { flush as flushSignals } from 'solid-js';
+import { mount } from './harness/mount.js';
 import { describe, expect, test } from 'bun:test';
-import { ErrorBoundary, createRoot, createSignal } from 'solid-js';
+import { Errored, createMemo, createRoot, createSignal } from 'solid-js';
 import {
   ConvexProviderWithAuth,
   useConvexAuth,
@@ -36,37 +38,40 @@ describe('ConvexProviderWithAuth failure recovery & client replacement edge case
 
     try {
       const dispose = createRoot(dispose => {
-        <ErrorBoundary
-          fallback={err => {
-            boundaryErrors.push(err);
-            return null;
-          }}
-        >
-          <ConvexProviderWithAuth
-            client={client}
-            onAuthError={e => observedErrors.push(e)}
-            useAuth={() => ({
-              isLoading: () => false,
-              isAuthenticated: () => {
-                if (shouldThrow()) {
-                  throw new Error('session resource failed');
-                }
-                return signedIn();
-              },
-              fetchAccessToken: async () => 'jwt',
-            })}
+        mount(() => (
+          <Errored
+            fallback={err => {
+              boundaryErrors.push(err());
+              return null;
+            }}
           >
-            <Probe />
-          </ConvexProviderWithAuth>
-        </ErrorBoundary>;
+            <ConvexProviderWithAuth
+              client={client}
+              onAuthError={e => observedErrors.push(e)}
+              useAuth={() => ({
+                isLoading: () => false,
+                isAuthenticated: () => {
+                  if (shouldThrow()) {
+                    throw new Error('session resource failed');
+                  }
+                  return signedIn();
+                },
+                fetchAccessToken: async () => 'jwt',
+              })}
+            >
+              <Probe />
+            </ConvexProviderWithAuth>
+          </Errored>
+        ));
         return dispose;
       });
 
       expect(calls.setAuth).toHaveLength(1);
       calls.setAuth[0]!.onChange(true);
+      flushSignals();
       expect(auth.isAuthenticated).toBe(true);
 
-      // Reactive accessor throws -> must fail closed, clear client, call onAuthError, and NOT hit ErrorBoundary.
+      // Reactive accessor throws -> must fail closed, clear client, call onAuthError, and NOT hit Errored.
       setShouldThrow(true);
       await flush();
 
@@ -88,6 +93,7 @@ describe('ConvexProviderWithAuth failure recovery & client replacement edge case
       await flush();
       expect(calls.setAuth).toHaveLength(3);
       calls.setAuth[2]!.onChange(true);
+      flushSignals();
       expect(auth.isAuthenticated).toBe(true);
 
       dispose();
@@ -122,15 +128,17 @@ describe('ConvexProviderWithAuth failure recovery & client replacement edge case
 
     try {
       const dispose = createRoot(dispose => {
-        <ConvexProviderWithAuth
-          client={activeClient()}
-          onAuthError={e => observedErrors.push(e)}
-          useAuth={() => {
-            throw new Error('bridge setup boom');
-          }}
-        >
-          <Probe />
-        </ConvexProviderWithAuth>;
+        mount(() => (
+          <ConvexProviderWithAuth
+            client={activeClient()}
+            onAuthError={e => observedErrors.push(e)}
+            useAuth={() => {
+              throw new Error('bridge setup boom');
+            }}
+          >
+            <Probe />
+          </ConvexProviderWithAuth>
+        ));
         return dispose;
       });
 
@@ -192,21 +200,29 @@ describe('ConvexProviderWithAuth failure recovery & client replacement edge case
     };
 
     const dispose = createRoot(dispose => {
-      <ConvexProviderWithAuth client={activeClient()} useAuth={bridge.useAuth}>
-        <Probe />
-      </ConvexProviderWithAuth>;
+      mount(() => (
+        <ConvexProviderWithAuth
+          client={activeClient()}
+          useAuth={bridge.useAuth}
+        >
+          <Probe />
+        </ConvexProviderWithAuth>
+      ));
       return dispose;
     });
 
     first.calls.setAuth[0]!.onChange(true);
+    flushSignals();
     expect(auth.isAuthenticated).toBe(true);
 
     // Synchronously switching Session Key drops isAuthenticated before effects flush!
     bridge.setSessionKey('user:org_b');
+    flushSignals();
     expect(auth.isAuthenticated).toBe(false);
     expect(auth.isLoading).toBe(true);
     await flush();
     first.calls.setAuth[1]!.onChange(true);
+    flushSignals();
     expect(auth.isAuthenticated).toBe(true);
 
     // Swap to pre-authed second client while Identity Provider is loading:
@@ -214,6 +230,7 @@ describe('ConvexProviderWithAuth failure recovery & client replacement edge case
     bridge.setIsLoading(true);
     await flush();
     setActiveClient(second.client);
+    flushSignals();
     expect(seenSecondClientSetAuthCountAtMount).toEqual([2]);
     expect(
       await second.calls.setAuth[1]!.fetchToken({ forceRefreshToken: false }),
@@ -248,12 +265,14 @@ describe('ConvexProviderWithAuth failure recovery & client replacement edge case
 
     try {
       const dispose = createRoot(dispose => {
-        <ConvexProviderWithAuth
-          client={activeClient()}
-          useAuth={bridge.useAuth}
-        >
-          {null}
-        </ConvexProviderWithAuth>;
+        mount(() => (
+          <ConvexProviderWithAuth
+            client={activeClient()}
+            useAuth={bridge.useAuth}
+          >
+            {null}
+          </ConvexProviderWithAuth>
+        ));
         return dispose;
       });
 
@@ -261,6 +280,7 @@ describe('ConvexProviderWithAuth failure recovery & client replacement edge case
         const sub = calls.setAuth.at(-1)!;
         expect(await sub.fetchToken({ forceRefreshToken: false })).toBeNull();
         sub.onChange(false);
+        flushSignals();
       };
 
       // Exhaust all 3 transient retries on first client.
@@ -289,4 +309,66 @@ describe('ConvexProviderWithAuth failure recovery & client replacement edge case
       globalThis.window = originalWindow;
     }
   });
+});
+
+test('treats pending Solid auth accessors as session loading', async () => {
+  const { client, calls } = createMockConvexClient();
+  const session = Promise.withResolvers<string>();
+  const [loading, setLoading] = createSignal(true);
+  const authErrors: unknown[] = [];
+  let auth!: ConvexAuthState;
+  let sessionReads = 0;
+
+  function Probe() {
+    auth = useConvexAuth();
+    return null;
+  }
+
+  const dispose = createRoot(dispose => {
+    mount(() => (
+      <ConvexProviderWithAuth
+        client={client}
+        onAuthError={error => authErrors.push(error)}
+        useAuth={() => {
+          const sessionKey = createMemo(() => session.promise);
+          return {
+            isLoading: loading,
+            isAuthenticated: () => true,
+            sessionKey: () => {
+              sessionReads += 1;
+              return sessionKey();
+            },
+            fetchAccessToken: async () => 'token',
+          };
+        }}
+      >
+        <Probe />
+      </ConvexProviderWithAuth>
+    ));
+    return dispose;
+  });
+
+  expect(auth.isLoading).toBe(true);
+  expect(sessionReads).toBe(0);
+  expect(calls.setAuth).toHaveLength(0);
+  setLoading(false);
+  flushSignals();
+  expect(sessionReads).toBeGreaterThan(0);
+  expect(auth.isLoading).toBe(true);
+  expect(auth.isAuthenticated).toBe(false);
+  expect(auth.isBackendRejected).toBe(false);
+  expect(calls.setAuth).toHaveLength(0);
+  expect(authErrors).toEqual([]);
+
+  session.resolve('user:org');
+  await flush();
+  expect(calls.setAuth).toHaveLength(1);
+  expect(await calls.setAuth[0]!.fetchToken({ forceRefreshToken: false })).toBe(
+    'token',
+  );
+  calls.setAuth[0]!.onChange(true);
+  flushSignals();
+  expect(auth.isAuthenticated).toBe(true);
+  expect(authErrors).toEqual([]);
+  dispose();
 });

@@ -1,3 +1,5 @@
+import { flush as flushSignals } from 'solid-js';
+import { mount } from './harness/mount.js';
 import { describe, expect, test } from 'bun:test';
 import type { ConnectionState } from 'convex/browser';
 import { createRoot } from 'solid-js';
@@ -26,12 +28,14 @@ describe('createConnectionState', () => {
     let state!: () => ConnectionState;
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={harness.client}>
-        {(() => {
-          state = createConnectionState();
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={harness.client}>
+          {(() => {
+            state = createConnectionState();
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
@@ -45,6 +49,7 @@ describe('createConnectionState', () => {
       inflightMutations: 2,
       hasInflightRequests: true,
     });
+    flushSignals();
 
     expect(state().isWebSocketConnected).toBe(true);
     expect(state().hasEverConnected).toBe(true);
@@ -59,12 +64,14 @@ describe('createConnectionState', () => {
     let state!: () => ConnectionState;
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={ssrHarness.client}>
-        {(() => {
-          state = createConnectionState();
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={ssrHarness.client}>
+          {(() => {
+            state = createConnectionState();
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
@@ -87,13 +94,15 @@ describe('createConnectionState', () => {
     let secondState!: () => ConnectionState;
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={ssrHarness.client}>
-        {(() => {
-          firstState = createConnectionState();
-          secondState = createConnectionState();
-          return null;
-        })()}
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={ssrHarness.client}>
+          {(() => {
+            firstState = createConnectionState();
+            secondState = createConnectionState();
+            return null;
+          })()}
+        </ConvexProvider>
+      ));
       return dispose;
     });
 

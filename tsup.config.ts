@@ -1,90 +1,99 @@
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { transformAsync } from '@babel/core';
 import type { Plugin } from 'esbuild';
 import { defineConfig } from 'tsup';
-import * as preset from 'tsup-preset-solid';
 
 const srcDir = path.resolve('src');
 const rootIndexBase = path.resolve(srcDir, 'index');
 const subpathDirs = ['clerk/', 'workos/', 'guards/'];
 
-/**
- * Keep core contexts shared across subpath exports by rewriting internal
- * `../index.js` imports from subpath modules to the external package root.
- */
+// Every subpath reads the contexts from the published package root.
 const externalizeCorePlugin: Plugin = {
   name: 'externalize-convex-solidjs-core',
   setup(build) {
     build.onResolve({ filter: /^\.\.\/index(\.js)?$/ }, args => {
-      const relImporter = path
-        .relative(srcDir, args.importer)
-        .replace(/\\/g, '/');
-      if (!subpathDirs.some(prefix => relImporter.startsWith(prefix))) {
-        return undefined;
+      const importer = path.relative(srcDir, args.importer).replace(/\\/g, '/');
+      if (!subpathDirs.some(prefix => importer.startsWith(prefix))) {
+        return;
       }
-      const resolvedBase = path
+      const resolved = path
         .resolve(args.resolveDir, args.path)
-        .replace(/\.(js|jsx|ts|tsx)$/, '');
-      if (resolvedBase === rootIndexBase) {
-        return {
-          path: '@resonant-projects/convex-solidjs',
-          external: true,
-        };
+        .replace(/\.js$/, '');
+      if (resolved === rootIndexBase) {
+        return { path: '@resonant-projects/convex-solidjs', external: true };
       }
-      return undefined;
     });
   },
 };
 
-const presetOptions: preset.PresetOptions = {
-  entries: [
-    {
-      entry: 'src/index.tsx',
-    },
-    {
-      name: 'clerk',
-      entry: 'src/clerk/index.tsx',
-    },
-    {
-      name: 'workos',
-      entry: 'src/workos/index.tsx',
-    },
-    {
-      name: 'guards',
-      entry: 'src/guards/index.ts',
-    },
-    {
-      name: 'guards/core',
-      entry: 'src/guards/core.ts',
-    },
-  ],
-  esbuild_plugins: [externalizeCorePlugin],
-  drop_console: false,
-  cjs: false,
+const compileSolidDom: Plugin = {
+  name: 'compile-solid-dom',
+  setup(build) {
+    build.onLoad({ filter: /\.tsx$/ }, async ({ path }) => {
+      const source = await readFile(path, 'utf8');
+      const result = await transformAsync(source, {
+        filename: path,
+        babelrc: false,
+        configFile: false,
+        plugins: [
+          [
+            fileURLToPath(import.meta.resolve('@solidjs/babel-plugin')),
+            { generate: 'dom' },
+          ],
+        ],
+        presets: [
+          [
+            fileURLToPath(import.meta.resolve('@babel/preset-typescript')),
+            { onlyRemoveTypeImports: true },
+          ],
+        ],
+      });
+      if (!result?.code)
+        throw new Error(`Solid JSX transform produced no output for ${path}`);
+      return { contents: result.code, loader: 'js' };
+    });
+  },
 };
 
-export default defineConfig(config => {
-  const watching = !!config.watch;
-  const parsed = preset.parsePresetOptions(presetOptions, watching);
-  const tsupOptions = preset.generateTsupOptions(parsed);
+const jsxEntries = {
+  'index/index': 'src/index.tsx',
+  'clerk/index': 'src/clerk/index.tsx',
+  'workos/index': 'src/workos/index.tsx',
+};
 
-  return tsupOptions.map(d => ({
-    ...d,
-    // Declarations are emitted by `tsc -p tsconfig.build.json` (TypeScript 7)
-    // after tsup runs; tsup's own dts step needs the TypeScript 6 compiler API.
-    dts: false,
-    splitting: false,
-    external: [
-      ...(Array.isArray(d.external) ? d.external : []),
-      '@resonant-projects/convex-solidjs',
-      'solid-js',
-      'solid-js/web',
-      'solid-js/store',
-      'convex',
-      /^convex\//,
-      '@resonant-projects/clerk-solidjs',
-      /^@resonant-projects\/clerk-solidjs\//,
-      '@workos-inc/authkit-js',
-      '@solidjs/router',
-    ],
-  }));
-});
+const external = [
+  '@resonant-projects/convex-solidjs',
+  'solid-js',
+  '@solidjs/web',
+  'convex',
+  '@resonant-projects/clerk-solidjs',
+  '@workos-inc/authkit-js',
+  '@solidjs/router',
+];
+
+export default defineConfig([
+  {
+    entry: {
+      ...jsxEntries,
+      'guards/index': 'src/guards/index.ts',
+      'guards/core/index': 'src/guards/core.ts',
+    },
+    format: ['esm'],
+    external,
+    target: 'esnext',
+    esbuildPlugins: [externalizeCorePlugin, compileSolidDom],
+  },
+  {
+    entry: jsxEntries,
+    format: ['esm'],
+    external,
+    target: 'esnext',
+    outExtension: () => ({ js: '.jsx' }),
+    esbuildOptions: options => {
+      options.jsx = 'preserve';
+    },
+    esbuildPlugins: [externalizeCorePlugin],
+  },
+]);

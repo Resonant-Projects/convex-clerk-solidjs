@@ -1,3 +1,5 @@
+import { flush as flushSignals } from 'solid-js';
+import { mount } from './harness/mount.js';
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { createRoot, createSignal } from 'solid-js';
 import { createClerkGuardCheckers } from '../src/clerk/index.js';
@@ -53,14 +55,16 @@ describe('router-agnostic createAuthGuard + Backend Auth State', () => {
 
     let result!: ReturnType<typeof createAuthGuard>;
     const dispose = createRoot(dispose => {
-      <ConvexProviderWithAuth client={client} useAuth={bridge.useAuth}>
-        {(() => {
-          result = createAuthGuard(router.adapter, {
-            onUnauthorized: r => unauthorized.push(r),
-          });
-          return null;
-        })()}
-      </ConvexProviderWithAuth>;
+      mount(() => (
+        <ConvexProviderWithAuth client={client} useAuth={bridge.useAuth}>
+          {(() => {
+            result = createAuthGuard(router.adapter, {
+              onUnauthorized: r => unauthorized.push(r),
+            });
+            return null;
+          })()}
+        </ConvexProviderWithAuth>
+      ));
       return dispose;
     });
 
@@ -94,15 +98,17 @@ describe('router-agnostic createAuthGuard + Backend Auth State', () => {
 
     let result!: ReturnType<typeof createAuthGuard>;
     const dispose = createRoot(dispose => {
-      <ConvexProviderWithAuth client={client} useAuth={bridge.useAuth}>
-        {(() => {
-          result = createAuthGuard(router.adapter, {
-            onBackendRejected: r => rejectedReasons.push(r),
-            onUnauthorized: r => unauthorizedReasons.push(r),
-          });
-          return null;
-        })()}
-      </ConvexProviderWithAuth>;
+      mount(() => (
+        <ConvexProviderWithAuth client={client} useAuth={bridge.useAuth}>
+          {(() => {
+            result = createAuthGuard(router.adapter, {
+              onBackendRejected: r => rejectedReasons.push(r),
+              onUnauthorized: r => unauthorizedReasons.push(r),
+            });
+            return null;
+          })()}
+        </ConvexProviderWithAuth>
+      ));
       return dispose;
     });
 
@@ -134,11 +140,14 @@ describe('router-agnostic createAuthGuard + Backend Auth State', () => {
       dispose,
     }));
 
+    flushSignals();
     expect(result.isAuthorized()).toBe(true);
     setLoading(true);
+    flushSignals();
     expect(result.isLoading()).toBe(true);
     setLoading(false);
     setAuthed(false);
+    flushSignals();
     expect(result.isUnauthorized()).toBe(true);
     expect(router.navigations).toEqual(['/sign-in?redirectTo=%2Ffast']);
     dispose();
@@ -225,6 +234,7 @@ describe('router-agnostic createAuthGuard + Backend Auth State', () => {
       dispose,
     }));
 
+    flushSignals();
     expect(result.isUnauthorized()).toBe(true);
     expect(router.navigations).toHaveLength(1);
     expect(callbacks).toHaveLength(1);
@@ -265,10 +275,12 @@ describe('router-agnostic createAuthGuard + Backend Auth State', () => {
       expect(router.navigations.at(-1)).toBe('/billing?tab=2');
 
       router.setLocation('/sign-in', '?redirectTo=https%3A%2F%2Fevil.example');
+      flushSignals();
       nav.redirectAfterAuth('/safe');
       expect(router.navigations.at(-1)).toBe('/safe');
 
       setAuthed(true);
+      flushSignals();
       expect(nav.isAuthenticated()).toBe(true);
       nav.navigateWithAuth('/projects', true);
       expect(router.navigations.at(-1)).toBe('/projects');
@@ -289,11 +301,14 @@ describe('router-agnostic createAuthGuard + Backend Auth State', () => {
       expect(router.navigations.at(-1)).toBe('/settings');
 
       setLoading(false);
+      flushSignals();
       setRejected(true);
+      flushSignals();
       navPending.navigateWithAuth('/settings', true);
       expect(router.navigations.at(-1)).toBe('/settings');
 
       setRejected(false);
+      flushSignals();
       navPending.navigateWithAuth('/settings', true);
       expect(router.navigations.at(-1)).toBe('/sign-in?redirectTo=%2Fsettings');
 
@@ -346,6 +361,7 @@ describe('router-agnostic createAuthGuard + Backend Auth State', () => {
       dispose,
     }));
 
+    flushSignals();
     expect(result.isUnauthorized()).toBe(true);
     expect(router.navigations).toEqual([
       '/sign-in?redirectTo=%2Fsettings#password',
@@ -390,6 +406,7 @@ describe('router-agnostic createAuthGuard + Backend Auth State', () => {
       });
       return dispose;
     });
+    flushSignals();
     expect(trailingSlashRouter.navigations).toEqual([
       '/sign-in/?redirectTo=%2Fsettings',
     ]);
@@ -434,31 +451,33 @@ describe('@solidjs/router thin guard hooks', () => {
     let directGuardResult!: ReturnType<typeof useAuthGuard>;
 
     const dispose = createRoot(dispose => {
-      <ConvexProviderWithAuth client={client} useAuth={bridge.useAuth}>
-        {(() => {
-          directGuardResult = useAuthGuard({ requireAuth: true });
-          authResult = useRequireAuth('/login');
-          roleResult = useRequireRole(
-            'admin',
-            roles => ({
+      mount(() => (
+        <ConvexProviderWithAuth client={client} useAuth={bridge.useAuth}>
+          {(() => {
+            directGuardResult = useAuthGuard({ requireAuth: true });
+            authResult = useRequireAuth('/login');
+            roleResult = useRequireRole(
+              'admin',
+              roles => ({
+                isLoading: false,
+                hasAccess: roles.includes('admin'),
+              }),
+              '/denied',
+            );
+            permResult = useRequirePermission('read', () => ({
               isLoading: false,
-              hasAccess: roles.includes('admin'),
-            }),
-            '/denied',
-          );
-          permResult = useRequirePermission('read', () => ({
-            isLoading: false,
-            hasAccess: false,
-            reason: 'No read',
-          }));
-          featResult = useRequireFeature('ai', () => ({
-            isLoading: false,
-            hasAccess: true,
-          }));
-          navResult = useAuthNavigation(authedOverride);
-          return null;
-        })()}
-      </ConvexProviderWithAuth>;
+              hasAccess: false,
+              reason: 'No read',
+            }));
+            featResult = useRequireFeature('ai', () => ({
+              isLoading: false,
+              hasAccess: true,
+            }));
+            navResult = useAuthNavigation(authedOverride);
+            return null;
+          })()}
+        </ConvexProviderWithAuth>
+      ));
       return dispose;
     });
 

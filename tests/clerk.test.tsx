@@ -1,6 +1,7 @@
+import { mount } from './harness/mount.js';
 import { describe, expect, test } from 'bun:test';
 import type { useAuth as clerkUseAuth } from '@resonant-projects/clerk-solidjs';
-import { batch, createRoot, createSignal } from 'solid-js';
+import { createRoot, createSignal, flush as flushSignals } from 'solid-js';
 import {
   ConvexProviderWithClerk,
   type ClerkAuth,
@@ -28,7 +29,9 @@ describe('./clerk adapter', () => {
     expect(() =>
       createRoot(dispose => {
         const props: any = { client, useAuth: null };
-        <ConvexProviderWithClerk {...props}>{null}</ConvexProviderWithClerk>;
+        mount(() => (
+          <ConvexProviderWithClerk {...props}>{null}</ConvexProviderWithClerk>
+        ));
         dispose();
       }),
     ).toThrow(
@@ -63,9 +66,11 @@ describe('./clerk adapter', () => {
     };
 
     const dispose = createRoot(dispose => {
-      <ConvexProviderWithClerk client={client} useAuth={() => clerkAuth}>
-        <Probe />
-      </ConvexProviderWithClerk>;
+      mount(() => (
+        <ConvexProviderWithClerk client={client} useAuth={() => clerkAuth}>
+          <Probe />
+        </ConvexProviderWithClerk>
+      ));
       return dispose;
     });
 
@@ -81,6 +86,7 @@ describe('./clerk adapter', () => {
     expect(tokenCalls[0]).toEqual({ template: 'convex', skipCache: false });
 
     calls.setAuth[0]!.onChange(true);
+    flushSignals();
     expect(convexAuth.isAuthenticated).toBe(true);
 
     // Organization role switch re-runs setAuth, resets Backend Auth State to loading, and forces skipCache on first fetch.
@@ -94,10 +100,9 @@ describe('./clerk adapter', () => {
     expect(tokenCalls[1]).toEqual({ template: 'convex', skipCache: true });
 
     // Sign out
-    batch(() => {
-      setOrgId(null);
-      setIsSignedIn(false);
-    });
+    setOrgId(null);
+    setIsSignedIn(false);
+    flushSignals();
     await flush();
     expect(calls.setAuth).toHaveLength(3);
     expect(
@@ -118,13 +123,15 @@ describe('./clerk adapter', () => {
     });
 
     const dispose = createRoot(dispose => {
-      <ConvexProviderWithClerk
-        client={client}
-        useAuth={() => auth}
-        onAuthError={e => observed.push(e)}
-      >
-        {null}
-      </ConvexProviderWithClerk>;
+      mount(() => (
+        <ConvexProviderWithClerk
+          client={client}
+          useAuth={() => auth}
+          onAuthError={e => observed.push(e)}
+        >
+          {null}
+        </ConvexProviderWithClerk>
+      ));
       return dispose;
     });
 
@@ -160,6 +167,7 @@ describe('./clerk adapter', () => {
     });
 
     setLoaded(true);
+    flushSignals();
     expect(checkers.roleChecker(['org:admin'])).toEqual({
       isLoading: false,
       hasAccess: false,

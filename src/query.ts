@@ -1,9 +1,12 @@
+import type { ConvexClient } from 'convex/browser';
 import type { FunctionArgs, FunctionReturnType } from 'convex/server';
 import {
   type Accessor,
+  NotReadyError,
   createEffect,
   createMemo,
   createSignal,
+  from,
   onCleanup,
   untrack,
 } from 'solid-js';
@@ -11,15 +14,10 @@ import { useConvexClient } from './context.js';
 import { errorSpecKey, serializeConvexKey, toError } from './queryShared.js';
 import type { AnyQueryReference, QueryArgsInput, SkipToken } from './types.js';
 
-/**
- * Lifecycle status of a reactive query subscription.
- */
+/** Lifecycle status of a reactive query subscription. */
 export type QueryLifecycleStatus = 'loading' | 'success' | 'error' | 'skipped';
 
-/**
- * Result type for `createQueryWithStatus` — provides data, error, and
- * non-throwing lifecycle status accessors.
- */
+/** Reactive query state for views that render their own loading and error UI. */
 export interface QueryStatus<T> {
   data: Accessor<T | undefined>;
   error: Accessor<Error | null>;
@@ -29,22 +27,25 @@ export interface QueryStatus<T> {
   status: Accessor<QueryLifecycleStatus>;
 }
 
-type ResolvedQuerySpec<Args> =
+export interface CreateQueryWithStatusOptions {
+  /** Request a one-shot initial result if the watch has not published a value or error. */
+  initialQuery?: boolean;
+}
+
+type QuerySpec<Args> =
   | { kind: 'skipped'; key: 'skip' }
   | { kind: 'error'; error: Error; key: string }
   | { kind: 'ready'; args: Args; key: string };
 
-function createQuerySubscription<Query extends AnyQueryReference>(
-  query: Query,
-  ...args: QueryArgsInput<Query>
-) {
-  const convex = useConvexClient();
-  const rawArgs = args[0];
+type QueryUpdate<T> =
+  | { kind: 'data'; value: T }
+  | { kind: 'error'; error: Error };
 
-  const resolvedSpec = createMemo<
-    ResolvedQuerySpec<FunctionArgs<Query>>,
-    ResolvedQuerySpec<FunctionArgs<Query>> | undefined
-  >(
+function createQuerySpec<Query extends AnyQueryReference>(
+  rawArgs: QueryArgsInput<Query>[0],
+  skipWhileResolving = false,
+) {
+  return createMemo<QuerySpec<FunctionArgs<Query>>>(
     () => {
       try {
         const evaluated =
@@ -53,247 +54,197 @@ function createQuerySubscription<Query extends AnyQueryReference>(
                 rawArgs as Accessor<FunctionArgs<Query> | SkipToken | undefined>
               )()
             : rawArgs;
+        if (evaluated === 'skip') return { kind: 'skipped', key: 'skip' };
 
-        if (evaluated === 'skip') {
+        const args = (evaluated ?? {}) as FunctionArgs<Query>;
+        const serialized = serializeConvexKey(args);
+        return serialized.ok
+          ? { kind: 'ready', args, key: serialized.key }
+          : {
+              kind: 'error',
+              error: serialized.error,
+              key: errorSpecKey(serialized.error),
+            };
+      } catch (cause) {
+        if (cause instanceof NotReadyError) {
+          if (!skipWhileResolving) throw cause;
           return { kind: 'skipped', key: 'skip' };
         }
-
-        const normalized = (evaluated ?? {}) as FunctionArgs<Query>;
-        const serialized = serializeConvexKey(
-          normalized as Record<string, unknown>,
-        );
-        if (!serialized.ok) {
-          return {
-            kind: 'error',
-            error: serialized.error,
-            key: errorSpecKey(serialized.error),
-          };
-        }
-
-        return {
-          kind: 'ready',
-          args: normalized,
-          key: serialized.key,
-        };
-      } catch (err) {
-        const error = toError(err);
-        return {
-          kind: 'error',
-          error,
-          key: errorSpecKey(error),
-        };
+        const error = toError(cause);
+        return { kind: 'error', error, key: errorSpecKey(error) };
       }
     },
-    undefined,
     { equals: (a, b) => a.key === b.key },
   );
+}
 
-  interface PublishedQueryState<T> {
-    key: string;
-    data: T | undefined;
-    error: Error | null;
-    status: QueryLifecycleStatus;
+function subscribeQuery<Query extends AnyQueryReference>(
+  convex: ConvexClient,
+  query: Query,
+  args: FunctionArgs<Query>,
+  publish: (update: QueryUpdate<FunctionReturnType<Query>>) => void,
+  initialQuery = false,
+) {
+  let active = true;
+  let receivedWatchUpdate = false;
+  let unsubscribe: (() => void) | undefined;
+
+  const publishWatchUpdate = (
+    update: QueryUpdate<FunctionReturnType<Query>>,
+  ) => {
+    if (!active) return;
+    receivedWatchUpdate = true;
+    publish(update);
+  };
+
+  try {
+    const subscription = convex.onUpdate(
+      query,
+      args,
+      value => publishWatchUpdate({ kind: 'data', value }),
+      error => publishWatchUpdate({ kind: 'error', error: toError(error) }),
+    );
+    unsubscribe = subscription;
+    if (!receivedWatchUpdate) {
+      const cached = subscription.getCurrentValue();
+      if (cached !== undefined)
+        publishWatchUpdate({ kind: 'data', value: cached });
+    }
+  } catch (error) {
+    publishWatchUpdate({ kind: 'error', error: toError(error) });
   }
 
-  const [published, setPublished] = createSignal<
-    PublishedQueryState<FunctionReturnType<Query>>
-  >({
-    key: '',
-    data: undefined,
-    error: null,
-    status: 'loading',
-  });
-
-  let generation = 0;
-  let activeUnsubscribe: (() => void) | null = null;
-
-  const cleanupSubscription = () => {
-    generation += 1;
-    if (activeUnsubscribe) {
-      const unsub = activeUnsubscribe;
-      activeUnsubscribe = null;
-      unsub();
-    }
-  };
-
-  const applySpec = (spec: ResolvedQuerySpec<FunctionArgs<Query>>) => {
-    cleanupSubscription();
-    const myGen = generation;
-
-    if (spec.kind === 'error') {
-      setPublished({
-        key: spec.key,
-        data: undefined,
-        error: spec.error,
-        status: 'error',
-      });
-      return;
-    }
-
-    setPublished({
-      key: spec.key,
-      data: undefined,
-      error: null,
-      status: spec.kind === 'skipped' ? 'skipped' : 'loading',
-    });
-
-    // Intentional SSR behavior: disabled clients remain in 'loading' (or 'skipped'
-    // for explicit skip) rather than transitioning to error, matching onUpdate's no-op.
-    if (spec.kind === 'skipped' || convex.disabled) {
-      return;
-    }
-
-    let deliveredSync = false;
-
+  if (initialQuery && !receivedWatchUpdate) {
+    const publishInitial = (update: QueryUpdate<FunctionReturnType<Query>>) => {
+      if (active && !receivedWatchUpdate) publish(update);
+    };
     try {
-      const unsubscribe = convex.onUpdate(
-        query,
-        spec.args,
-        (result: FunctionReturnType<Query>) => {
-          if (myGen !== generation) return;
-          deliveredSync = true;
-          setPublished({
-            key: spec.key,
-            data: result,
-            error: null,
-            status: 'success',
-          });
-        },
-        (err: Error) => {
-          if (myGen !== generation) return;
-          deliveredSync = true;
-          setPublished(prev => ({
-            key: spec.key,
-            data: prev.key === spec.key ? prev.data : undefined,
-            error: toError(err),
-            status: 'error',
-          }));
-        },
+      void convex.query(query, args).then(
+        value => publishInitial({ kind: 'data', value }),
+        error => publishInitial({ kind: 'error', error: toError(error) }),
       );
-
-      activeUnsubscribe = unsubscribe;
-
-      if (!deliveredSync && myGen === generation) {
-        const cached = unsubscribe.getCurrentValue();
-        if (cached !== undefined && myGen === generation) {
-          setPublished({
-            key: spec.key,
-            data: cached,
-            error: null,
-            status: 'success',
-          });
-        }
-      }
-    } catch (err) {
-      if (myGen === generation) {
-        setPublished(prev => ({
-          key: spec.key,
-          data: prev.key === spec.key ? prev.data : undefined,
-          error: toError(err),
-          status: 'error',
-        }));
-      }
+    } catch (error) {
+      publishInitial({ kind: 'error', error: toError(error) });
     }
-  };
+  }
 
-  // Subscribe and seed synchronously so the very first read during component
-  // setup (and skipped status during SSR) sees up-to-date cache/skip state,
-  // without subscribing any enclosing JSX/memo scope to future arg changes.
-  const initialSpec = untrack(resolvedSpec);
-  untrack(() => applySpec(initialSpec));
-
-  createEffect((prevKey: string) => {
-    const spec = resolvedSpec();
-    if (spec.key === prevKey) {
-      return spec.key;
-    }
-    applySpec(spec);
-    return spec.key;
-  }, initialSpec.key);
-
-  onCleanup(() => {
-    cleanupSubscription();
-  });
-
-  // Scope reads to the active resolvedSpec key so consumers switching args
-  // never observe the prior spec's data/status before createEffect resets it.
-  const currentState = createMemo<
-    PublishedQueryState<FunctionReturnType<Query>>
-  >(() => {
-    const spec = resolvedSpec();
-    if (spec.kind === 'skipped') {
-      return { key: spec.key, data: undefined, error: null, status: 'skipped' };
-    }
-    if (spec.kind === 'error') {
-      return {
-        key: spec.key,
-        data: undefined,
-        error: spec.error,
-        status: 'error',
-      };
-    }
-    const pub = published();
-    if (pub.key !== spec.key) {
-      return { key: spec.key, data: undefined, error: null, status: 'loading' };
-    }
-    return pub;
-  });
-
-  return {
-    data: () => currentState().data,
-    error: () => currentState().error,
-    status: () => currentState().status,
+  return () => {
+    active = false;
+    unsubscribe?.();
   };
 }
 
 /**
- * Create a reactive SolidJS accessor subscribed to a Convex query.
- * Automatically re-subscribes when reactive args change, stays idle when
- * given `'skip'`, seeds synchronously from cached results on first read, and
- * throws query errors on read so `<ErrorBoundary>` can handle them.
- *
- * @param query - A Convex query function reference
- * @param args - Arguments object, `'skip'`, or a reactive accessor returning either
- * @returns An accessor returning the query result, or `undefined` while loading or skipped
+ * Subscribe to a Convex query through Solid's native async graph.
+ * Read the result under `<Loading>` and `<Errored>`. A skipped query and a
+ * disabled client return `undefined` immediately without requesting data.
  */
 export function createQuery<Query extends AnyQueryReference>(
   query: Query,
   ...args: QueryArgsInput<Query>
 ): Accessor<FunctionReturnType<Query> | undefined> {
-  const state = createQuerySubscription(query, ...args);
+  const convex = useConvexClient();
+  const spec = createQuerySpec<Query>(args[0]);
+  const result = createMemo<QueryUpdate<FunctionReturnType<Query>> | undefined>(
+    () => {
+      const current = spec();
+      if (current.kind === 'error') return current;
+      if (current.kind === 'skipped' || convex.disabled) return undefined;
+      return from<QueryUpdate<FunctionReturnType<Query>>>(next =>
+        subscribeQuery(convex, query, current.args, next),
+      );
+    },
+  );
 
   return () => {
-    const err = state.error();
-    if (err) {
-      throw err;
-    }
-    return state.data();
+    const update = result();
+    if (update?.kind === 'error') throw update.error;
+    return update?.value;
   };
 }
 
-/**
- * Create a reactive SolidJS query with non-throwing status tracking.
- * Distinguishes `'loading'`, `'success'`, `'error'`, and `'skipped'` states.
- *
- * @param query - A Convex query function reference
- * @param args - Arguments object, `'skip'`, or a reactive accessor returning either
- * @returns Reactive `QueryStatus` accessors (`data`, `error`, `isLoading`, `isError`, `isSkipped`, `status`)
- */
+interface QueryState<T> {
+  spec: QuerySpec<unknown>;
+  data: T | undefined;
+  error: Error | null;
+  status: QueryLifecycleStatus;
+}
+
+function initialState<T>(spec: QuerySpec<unknown>): QueryState<T> {
+  return {
+    spec,
+    data: undefined,
+    error: spec.kind === 'error' ? spec.error : null,
+    status: spec.kind === 'ready' ? 'loading' : spec.kind,
+  };
+}
+
+/** Subscribe without suspending or throwing. */
 export function createQueryWithStatus<Query extends AnyQueryReference>(
   query: Query,
-  ...args: QueryArgsInput<Query>
+  ...[args, options]: [
+    ...QueryArgsInput<Query>,
+    options?: CreateQueryWithStatusOptions,
+  ]
 ): QueryStatus<FunctionReturnType<Query>> {
-  const state = createQuerySubscription(query, ...args);
-  const isLoading = createMemo(() => state.status() === 'loading');
-  const isError = createMemo(() => state.status() === 'error');
-  const isSkipped = createMemo(() => state.status() === 'skipped');
+  type Data = FunctionReturnType<Query>;
+  const convex = useConvexClient();
+  const spec = createQuerySpec<Query>(args, true);
+  const initialQuery = options?.initialQuery;
+
+  const subscribe = (
+    current: QuerySpec<FunctionArgs<Query>>,
+    publish: (state: QueryState<Data>) => void,
+  ) => {
+    if (current.kind !== 'ready' || convex.disabled) return;
+    let state = initialState<Data>(current);
+    return subscribeQuery(
+      convex,
+      query,
+      current.args,
+      update => {
+        state =
+          update.kind === 'data'
+            ? { ...state, data: update.value, error: null, status: 'success' }
+            : { ...state, error: update.error, status: 'error' };
+        publish(state);
+      },
+      initialQuery,
+    );
+  };
+
+  const initialSpec = untrack(spec);
+  let seed = initialState<Data>(initialSpec);
+  let publish = (state: QueryState<Data>) => {
+    seed = state;
+  };
+  let unsubscribe = untrack(() =>
+    subscribe(initialSpec, state => publish(state)),
+  );
+  const [published, setPublished] = createSignal(seed);
+  publish = setPublished;
+
+  let activeSpec = initialSpec;
+  createEffect(spec, current => {
+    if (current === activeSpec) return;
+    activeSpec = current;
+    unsubscribe?.();
+    unsubscribe = subscribe(current, setPublished);
+  });
+  onCleanup(() => unsubscribe?.());
+
+  const state = createMemo(() => {
+    const current = spec();
+    const latest = published();
+    return latest.spec === current ? latest : initialState<Data>(current);
+  });
 
   return {
-    data: state.data,
-    error: state.error,
-    isLoading,
-    isError,
-    isSkipped,
-    status: state.status,
+    data: () => state().data,
+    error: () => state().error,
+    status: () => state().status,
+    isLoading: () => state().status === 'loading',
+    isError: () => state().status === 'error',
+    isSkipped: () => state().status === 'skipped',
   };
 }

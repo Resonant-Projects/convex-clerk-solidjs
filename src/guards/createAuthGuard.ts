@@ -79,10 +79,7 @@ export function createAuthGuard(
   // (`requireAuth: false`) can run outside <ConvexProvider>.
   const readAuth = requireAuth ? createMemo(() => useAuthState()) : null;
 
-  const authorizationStatus = createMemo<
-    AuthorizationStatus,
-    AuthorizationStatus | undefined
-  >(
+  const authorizationStatus = createMemo<AuthorizationStatus>(
     () => {
       if (requireAuth && readAuth) {
         const auth = readAuth();
@@ -130,7 +127,6 @@ export function createAuthGuard(
 
       return { status: 'authorized', reason: 'All checks passed' };
     },
-    undefined,
     {
       equals: (prev, next) =>
         prev.status === next.status && prev.reason === next.reason,
@@ -139,49 +135,59 @@ export function createAuthGuard(
 
   let lastDispatchedKey: string | null = null;
 
-  createEffect(() => {
-    const status = authorizationStatus();
-    const key = `${status.status}:${status.reason}`;
+  createEffect(
+    () => {
+      const status = authorizationStatus();
+      return {
+        status,
+        currentPath:
+          status.status === 'unauthorized' ? router.getCurrentPath() : null,
+      };
+    },
+    ({ status, currentPath }) => {
+      const key = `${status.status}:${status.reason}`;
 
-    if (status.status === 'backend_rejected') {
-      if (key !== lastDispatchedKey) {
-        lastDispatchedKey = key;
-        onBackendRejected?.(status.reason);
-      }
-      return;
-    }
-
-    if (status.status === 'unauthorized') {
-      const currentPath = router.getCurrentPath();
-      const currentPathname = extractPathname(currentPath);
-      const redirectPathname = redirectTo ? extractPathname(redirectTo) : null;
-      // Already on the redirect destination (e.g. /sign-in): skip redirecting and
-      // clear lastDispatchedKey so navigating back to a protected route redirects again.
-      if (redirectPathname && currentPathname === redirectPathname) {
-        lastDispatchedKey = null;
+      if (status.status === 'backend_rejected') {
+        if (key !== lastDispatchedKey) {
+          lastDispatchedKey = key;
+          onBackendRejected?.(status.reason);
+        }
         return;
       }
 
-      const pathKey = `${key}:${currentPath}`;
-      if (pathKey !== lastDispatchedKey) {
-        lastDispatchedKey = pathKey;
-        onUnauthorized?.(status.reason);
-        if (redirectTo && redirectPathname) {
-          if (
-            redirectPathname === '/sign-in' ||
-            redirectPathname.startsWith('/sign-in')
-          ) {
-            router.navigate(appendRedirectParam(redirectTo, currentPath));
-          } else {
-            router.navigate(redirectTo);
+      if (currentPath !== null) {
+        const currentPathname = extractPathname(currentPath);
+        const redirectPathname = redirectTo
+          ? extractPathname(redirectTo)
+          : null;
+        // Already on the redirect destination (e.g. /sign-in): skip redirecting and
+        // clear lastDispatchedKey so navigating back to a protected route redirects again.
+        if (redirectPathname && currentPathname === redirectPathname) {
+          lastDispatchedKey = null;
+          return;
+        }
+
+        const pathKey = `${key}:${currentPath}`;
+        if (pathKey !== lastDispatchedKey) {
+          lastDispatchedKey = pathKey;
+          onUnauthorized?.(status.reason);
+          if (redirectTo && redirectPathname) {
+            if (
+              redirectPathname === '/sign-in' ||
+              redirectPathname.startsWith('/sign-in')
+            ) {
+              router.navigate(appendRedirectParam(redirectTo, currentPath));
+            } else {
+              router.navigate(redirectTo);
+            }
           }
         }
+        return;
       }
-      return;
-    }
 
-    lastDispatchedKey = null;
-  });
+      lastDispatchedKey = null;
+    },
+  );
 
   return {
     isLoading: () => authorizationStatus().status === 'loading',

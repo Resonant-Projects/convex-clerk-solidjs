@@ -1,11 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import { transformAsync } from '@babel/core';
 import { plugin } from 'bun';
-import { isServer } from 'solid-js/web';
+import { isServer } from '@solidjs/web';
 
 /**
  * bun test preload: compile `.tsx`/`.jsx` with Solid's JSX compiler
- * (babel-preset-solid, the same compiler the tsup build uses) instead of
+ * (@solidjs/babel-plugin, the same compiler the package build uses) instead of
  * Bun's React-style automatic runtime, which Solid does not provide.
  */
 if (isServer) {
@@ -24,11 +24,13 @@ plugin({
         babelrc: false,
         configFile: false,
         sourceMaps: 'inline',
-        presets: [
+        plugins: [
           [
-            fileURLToPath(import.meta.resolve('babel-preset-solid')),
-            { generate: 'dom', hydratable: false },
+            fileURLToPath(import.meta.resolve('@solidjs/babel-plugin')),
+            { generate: 'dom' },
           ],
+        ],
+        presets: [
           [
             fileURLToPath(import.meta.resolve('@babel/preset-typescript')),
             { onlyRemoveTypeImports: true },

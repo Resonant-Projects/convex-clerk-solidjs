@@ -23,15 +23,12 @@ try {
     run(root, "bun", "pm", "pack", "--ignore-scripts", "--filename", tarball);
   }
 
+  const clerk = process.env.CLERK_SOLIDJS_PACKAGE;
   const cases = [
     { fixture: "core", optional: [] },
     {
       fixture: "adapters",
-      optional: [
-        "@resonant-projects/clerk-solidjs",
-        "@solidjs/router",
-        "@workos-inc/authkit-js",
-      ] as const,
+      optional: ["@solidjs/router", "@workos-inc/authkit-js"] as const,
     },
   ];
   for (const { fixture, optional } of cases) {
@@ -49,6 +46,16 @@ try {
           [manifest.name]: `file:${tarball}`,
           convex: manifest.devDependencies.convex,
           "solid-js": manifest.devDependencies["solid-js"],
+          "@solidjs/web": manifest.devDependencies["@solidjs/web"],
+          ...(fixture === "adapters"
+            ? {
+                "@resonant-projects/clerk-solidjs": clerk
+                  ? `file:${resolve(clerk)}`
+                  : manifest.peerDependencies[
+                      "@resonant-projects/clerk-solidjs"
+                    ],
+              }
+            : {}),
           ...Object.fromEntries(
             optional.map(name => [name, manifest.devDependencies[name]]),
           ),
@@ -76,7 +83,7 @@ try {
       "--jsx",
       "preserve",
       "--jsxImportSource",
-      "solid-js",
+      "@solidjs/web",
       "--types",
       "bun",
       "--typeRoots",
@@ -93,6 +100,8 @@ try {
         "test",
         "--conditions",
         "browser",
+        "--conditions",
+        "development",
         ...(extension === "jsx" ? ["--conditions", "solid"] : []),
         "--preload",
         "./dom.ts",

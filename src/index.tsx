@@ -14,7 +14,11 @@ export { useConvexAuth } from './auth.js';
 
 // Reactive data hooks
 export { createQuery, createQueryWithStatus } from './query.js';
-export type { QueryLifecycleStatus, QueryStatus } from './query.js';
+export type {
+  CreateQueryWithStatusOptions,
+  QueryLifecycleStatus,
+  QueryStatus,
+} from './query.js';
 export { createPaginatedQuery } from './paginatedQuery.js';
 export type {
   CreatePaginatedQueryOptions,

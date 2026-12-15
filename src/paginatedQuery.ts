@@ -9,6 +9,7 @@ import type {
 } from 'convex/server';
 import {
   type Accessor,
+  NotReadyError,
   createEffect,
   createMemo,
   createSignal,
@@ -92,6 +93,7 @@ interface RawPaginatedUpdate<Item> {
 
 type ResolvedPaginatedSpec<Args> =
   | { kind: 'skipped'; key: 'skip' }
+  | { kind: 'pending'; key: 'pending' }
   | { kind: 'error'; error: Error; key: string }
   | {
       kind: 'ready';
@@ -162,12 +164,19 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
   }
 
   const convex = useConvexClient();
-  const [published, setPublished] = createSignal<PublishedPaginatedState>({
+  let seed: PublishedPaginatedState = {
     key: '',
     results: [],
     status: 'LoadingFirstPage',
     error: null,
-  });
+  };
+  let publish = (
+    next:
+      | PublishedPaginatedState
+      | ((prev: PublishedPaginatedState) => PublishedPaginatedState),
+  ) => {
+    seed = typeof next === 'function' ? next(seed) : next;
+  };
 
   let generation = 0;
   let activeUnsubscribe: (() => void) | null = null;
@@ -177,8 +186,7 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
   let isDisposed = false;
 
   const resolvedSpec = createMemo<
-    ResolvedPaginatedSpec<PaginatedQueryArgs<Query>>,
-    ResolvedPaginatedSpec<PaginatedQueryArgs<Query>> | undefined
+    ResolvedPaginatedSpec<PaginatedQueryArgs<Query>>
   >(
     () => {
       try {
@@ -219,6 +227,8 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
           key: serialized.key,
         };
       } catch (err) {
+        if (err instanceof NotReadyError)
+          return { kind: 'pending', key: 'pending' };
         const error = toError(err);
         return {
           kind: 'error',
@@ -227,7 +237,6 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
         };
       }
     },
-    undefined,
     { equals: (a, b) => a.key === b.key },
   );
 
@@ -250,7 +259,7 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
     const myGen = generation;
 
     if (spec.kind === 'error') {
-      setPublished({
+      publish({
         key: spec.key,
         results: [],
         status: 'LoadingFirstPage',
@@ -259,20 +268,20 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
       return;
     }
 
-    setPublished({
+    publish({
       key: spec.key,
       results: [],
       status: spec.kind === 'skipped' ? 'Skipped' : 'LoadingFirstPage',
       error: null,
     });
 
-    if (spec.kind === 'skipped' || convex.disabled) {
+    if (spec.kind !== 'ready' || convex.disabled) {
       return;
     }
 
     const subscribePaginated = getPaginatedUpdater(convex);
     if (!subscribePaginated) {
-      setPublished({
+      publish({
         key: spec.key,
         results: [],
         status: 'LoadingFirstPage',
@@ -295,7 +304,7 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
       activeLoadMore = update.loadMore;
       activeLoadMoreGen = myGen;
       activeLoadMoreKey = spec.key;
-      setPublished({
+      publish({
         key: spec.key,
         results: update.results,
         status: update.status,
@@ -314,7 +323,7 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
         (err: Error) => {
           if (myGen !== generation || isDisposed) return;
           deliveredSync = true;
-          setPublished(prev => ({
+          publish(prev => ({
             ...prev,
             key: spec.key,
             error: toError(err),
@@ -332,7 +341,7 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
           }
         } catch (err) {
           if (myGen === generation && !isDisposed) {
-            setPublished(prev => ({
+            publish(prev => ({
               ...prev,
               key: spec.key,
               error: toError(err),
@@ -342,7 +351,7 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
       }
     } catch (err) {
       if (myGen === generation && !isDisposed) {
-        setPublished(prev => ({
+        publish(prev => ({
           ...prev,
           key: spec.key,
           error: toError(err),
@@ -354,14 +363,14 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
   const initialSpec = untrack(resolvedSpec);
   untrack(() => applySpec(initialSpec));
 
-  createEffect((prevKey: string) => {
-    const spec = resolvedSpec();
-    if (spec.key === prevKey) {
-      return spec.key;
-    }
+  const [published, setPublished] = createSignal(seed);
+  publish = setPublished;
+  let activeKey = initialSpec.key;
+  createEffect(resolvedSpec, spec => {
+    if (spec.key === activeKey) return;
+    activeKey = spec.key;
     applySpec(spec);
-    return spec.key;
-  }, initialSpec.key);
+  });
 
   onCleanup(() => {
     isDisposed = true;
@@ -409,7 +418,7 @@ export function createPaginatedQuery<Query extends AnyQueryReference>(
     try {
       return activeLoadMore(numItems);
     } catch (err) {
-      setPublished(prev => ({ ...prev, error: toError(err) }));
+      publish(prev => ({ ...prev, error: toError(err) }));
       return false;
     }
   };

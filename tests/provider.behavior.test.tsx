@@ -1,3 +1,5 @@
+import { flush as flushSignals } from 'solid-js';
+import { mount } from './harness/mount.js';
 import { describe, expect, test } from 'bun:test';
 import type { FunctionReference } from 'convex/server';
 import { createRoot, createSignal } from 'solid-js';
@@ -28,9 +30,11 @@ function mountWithAuth(
   };
   const dispose = createRoot(dispose => {
     const props: any = { client, useAuth, onAuthError };
-    <ConvexProviderWithAuth {...props}>
-      <Probe />
-    </ConvexProviderWithAuth>;
+    mount(() => (
+      <ConvexProviderWithAuth {...props}>
+        <Probe />
+      </ConvexProviderWithAuth>
+    ));
     return dispose;
   });
   return { auth: () => auth, client: () => resolvedClient, dispose };
@@ -53,7 +57,7 @@ describe('ConvexProvider (auth-free core)', () => {
     expect(() =>
       createRoot(dispose => {
         const props: any = { client: badClient };
-        <ConvexProvider {...props}>{null}</ConvexProvider>;
+        mount(() => <ConvexProvider {...props}>{null}</ConvexProvider>);
         dispose();
       }),
     ).toThrow(/ConvexProvider: `client` must be a ConvexClient instance/);
@@ -71,9 +75,11 @@ describe('ConvexProvider (auth-free core)', () => {
     };
 
     const dispose = createRoot(dispose => {
-      <ConvexProvider client={client}>
-        <Probe />
-      </ConvexProvider>;
+      mount(() => (
+        <ConvexProvider client={client}>
+          <Probe />
+        </ConvexProvider>
+      ));
       return dispose;
     });
 
@@ -183,6 +189,7 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
     });
 
     calls.setAuth[0]!.onChange(true);
+    flushSignals();
     expect(snapshotAuth(view.auth())).toEqual({
       isLoading: false,
       isAuthenticated: true,
@@ -190,6 +197,7 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
     });
 
     calls.setAuth[0]!.onChange(false);
+    flushSignals();
     expect(snapshotAuth(view.auth())).toEqual({
       isLoading: false,
       isAuthenticated: false,
@@ -220,6 +228,7 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
       forceRefreshToken: false,
     });
     calls.setAuth[0]!.onChange(true);
+    flushSignals();
     expect(view.auth().isAuthenticated).toBe(true);
 
     // Switch tenant from orgA -> orgB while isAuthenticated stays true.
@@ -236,6 +245,7 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
 
     // Late confirmation / denial from orgA must be ignored!
     calls.setAuth[0]!.onChange(false);
+    flushSignals();
     expect(view.auth().isLoading).toBe(true);
     expect(view.auth().isBackendRejected).toBe(false);
 
@@ -256,6 +266,7 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
     expect(bridge.fetchCalls.at(-1)).toEqual({ forceRefreshToken: false });
 
     calls.setAuth[1]!.onChange(true);
+    flushSignals();
     expect(view.auth().isAuthenticated).toBe(true);
     view.dispose();
   });
@@ -323,6 +334,7 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
       // Initial failure -> Convex gets null and reports false.
       await calls.setAuth[0]!.fetchToken({ forceRefreshToken: false });
       calls.setAuth[0]!.onChange(false);
+      flushSignals();
       expect(view.auth().isBackendRejected).toBe(true);
 
       const fireOnline = () => {
@@ -340,6 +352,7 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
         await calls.setAuth[i]!.fetchToken({ forceRefreshToken: false });
         expect(bridge.fetchCalls.at(-1)).toEqual({ forceRefreshToken: true });
         calls.setAuth[i]!.onChange(false);
+        flushSignals();
       }
 
       // 4th attempt is capped by MAX_TRANSIENT_AUTH_RETRIES = 3.
@@ -416,9 +429,14 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
     };
 
     const dispose = createRoot(dispose => {
-      <ConvexProviderWithAuth client={activeClient()} useAuth={bridge.useAuth}>
-        <Consumer />
-      </ConvexProviderWithAuth>;
+      mount(() => (
+        <ConvexProviderWithAuth
+          client={activeClient()}
+          useAuth={bridge.useAuth}
+        >
+          <Consumer />
+        </ConvexProviderWithAuth>
+      ));
       return dispose;
     });
 
@@ -435,6 +453,7 @@ describe('ConvexProviderWithAuth lifecycle & edge cases', () => {
     // Swap to replacement client while first client was confirmed authenticated:
     // <Authenticated> must NOT mount on second client until second confirms!
     setActiveClient(second.client);
+    flushSignals();
     expect(mountedClients).toEqual([first.client, second.client]);
     expect(authedOnClients).toEqual([first.client]);
 
