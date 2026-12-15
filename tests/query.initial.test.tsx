@@ -51,7 +51,7 @@ function setup(
   return { calls, query, setId, dispose, errorReads: () => errorReads };
 }
 
-test('uses an independent initial null result until live data arrives', async () => {
+test('uses an initial null result when the SDK promise settles before live data', async () => {
   const initial = Promise.withResolvers<string | null>();
   const { calls, query, dispose } = setup(() => initial.promise);
   expect(calls.query).toEqual([{ ref: item, args: { id: 'first' } }]);

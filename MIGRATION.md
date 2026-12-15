@@ -32,14 +32,19 @@ to choose when to subscribe.
 Both APIs use the Convex watch's cached snapshot and first live message for the
 initial result. Pending watches unsubscribe on argument changes and disposal.
 
-If your status view relies on a separate initial request, pass
-`createQueryWithStatus(query, args, { initialQuery: true })`. Use `undefined`
-for the args of a zero-argument query. The one-shot result or failure can settle
-the initial status. Once the watch reports data or an error, its updates take
-precedence. On skip, a status query starts neither operation. The Convex SDK
-gives `query()` no cancellation handle. On argument changes or disposal, the
-binding unsubscribes its watch and ignores obsolete one-shot replies while the
-SDK settles its request.
+To preserve a view that calls `ConvexClient.query()` alongside its live watch,
+pass `createQueryWithStatus(query, args, { initialQuery: true })`. Use
+`undefined` for the args of a zero-argument query. The binding makes the
+one-shot call only if the watch has yet to return data or an error. A skipped
+query starts neither operation.
+
+The Convex browser client reads its cache or adds a temporary subscription
+for the same query and arguments. Both subscriptions can share one backend
+result, so this option cannot recover from a stalled connection. If the
+promise settles first, it supplies the initial value or error. Live updates
+take precedence. The SDK gives `query()` no cancellation handle. On an
+argument change or disposal, the binding unsubscribes its live watch and
+ignores obsolete promise replies.
 
 After writing a Solid 2 signal, tests can use `flush()` to apply scheduled
 updates. Promise-based results still need time to settle.
