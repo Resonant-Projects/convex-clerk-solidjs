@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { transformAsync } from '@babel/core';
 import { plugin } from 'bun';
 import { isServer } from 'solid-js/web';
@@ -24,8 +25,14 @@ plugin({
         configFile: false,
         sourceMaps: 'inline',
         presets: [
-          ['babel-preset-solid', { generate: 'dom', hydratable: false }],
-          ['@babel/preset-typescript', { onlyRemoveTypeImports: true }],
+          [
+            fileURLToPath(import.meta.resolve('babel-preset-solid')),
+            { generate: 'dom', hydratable: false },
+          ],
+          [
+            fileURLToPath(import.meta.resolve('@babel/preset-typescript')),
+            { onlyRemoveTypeImports: true },
+          ],
         ],
       });
       if (!result?.code) {

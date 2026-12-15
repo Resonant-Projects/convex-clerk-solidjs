@@ -43,5 +43,8 @@ jobs:
       - name: Build
         run: bun run build
 
+      - name: Test packed consumers
+        run: bun run test:pack
+
       - name: Audit dependencies
         run: bun audit
