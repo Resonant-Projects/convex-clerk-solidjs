@@ -1,6 +1,6 @@
 {
   "name": "@resonant-projects/convex-solidjs",
-  "version": "2.0.0-rc.1",
+  "version": "2.0.0",
   "description": "Reactive Convex client integration for SolidJS with swappable authentication and route guards",
   "type": "module",
   "main": "./dist/index/index.js",
@@ -72,7 +72,7 @@
   "peerDependencies": {
     "solid-js": "^2.0.5",
     "convex": ">=1.46.0",
-    "@resonant-projects/clerk-solidjs": "^5.0.0-next.0",
+    "@resonant-projects/clerk-solidjs": "^5.0.0",
     "@workos-inc/authkit-js": "^0.20.2",
     "@solidjs/router": "^2.0.1",
     "@solidjs/web": "^2.0.5"
@@ -92,7 +92,7 @@
     "@babel/core": "^7.29.19",
     "@babel/preset-typescript": "^7.29.17",
     "@biomejs/biome": "^2.6.10",
-    "@resonant-projects/clerk-solidjs": "5.0.0-next.0",
+    "@resonant-projects/clerk-solidjs": "5.0.0",
     "@solidjs/babel-plugin": "2.0.4",
     "@solidjs/router": "2.0.1",
     "@solidjs/web": "2.0.5",
