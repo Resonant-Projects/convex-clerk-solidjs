@@ -9,7 +9,7 @@ Reactive [Convex](https://convex.dev) client bindings for [SolidJS](https://www.
 ## Installation
 
 ```bash
-bun add @resonant-projects/convex-solidjs@next convex "solid-js@^2.0.5" "@solidjs/web@^2.0.5"
+bun add @resonant-projects/convex-solidjs@^2 convex "solid-js@^2.0.5" "@solidjs/web@^2.0.5"
 ```
 
 Install optional peer dependencies only for the subpaths you use:
@@ -17,13 +17,13 @@ Install optional peer dependencies only for the subpaths you use:
 | Subpath | Purpose | Optional Peer Dependencies |
 |---|---|---|
 | `@resonant-projects/convex-solidjs` | Auth-free core (`ConvexProvider`, `ConvexProviderWithAuth`, data hooks, auth control flow) | None (requires `solid-js ^2.0.5`, `@solidjs/web ^2.0.5`, `convex >=1.46.0`) |
-| `@resonant-projects/convex-solidjs/clerk` | Clerk **Auth Adapter** & `createClerkGuardCheckers` | `@resonant-projects/clerk-solidjs ^5.0.0-next.0` |
+| `@resonant-projects/convex-solidjs/clerk` | Clerk **Auth Adapter** & `createClerkGuardCheckers` | `@resonant-projects/clerk-solidjs ^5.0.0` |
 | `@resonant-projects/convex-solidjs/workos` | WorkOS AuthKit **Auth Adapter** & `createWorkOSAuthKitAdapter` | `@workos-inc/authkit-js ^0.20.2` |
 | `@resonant-projects/convex-solidjs/guards` | **Route Guards** & navigation wired to `@solidjs/router` | `@solidjs/router ^2.0.1` |
 | `@resonant-projects/convex-solidjs/guards/core` | Router-agnostic `createAuthGuard` & `createAuthNavigation` | None |
 | `@resonant-projects/convex-solidjs/convex-auth` | Planned native Convex Auth 2.0 bindings over `@convex-dev/auth/browser` | `@convex-dev/auth ^2.0.0` |
 
-v2 requires Solid 2. Solid 1 applications can install `@resonant-projects/convex-solidjs@1`. See [ADR 0002](./docs/adr/0002-separate-solid-2-major.md).
+v2 requires Solid 2. Solid 1 applications can install `@resonant-projects/convex-solidjs@v1-latest`. See [ADR 0002](./docs/adr/0002-separate-solid-2-major.md).
 
 ## Quick Start
 
@@ -236,9 +236,9 @@ For non-`@solidjs/router` apps (such as TanStack Router), import `createAuthGuar
 
 ## Releases
 
-Tag `v1.0.0` after the release checks pass to publish the first generic package
-on npm `latest`. The tag must match `package.json`. The release workflow installs
-and tests the tarball in clean consumers, then publishes that same tarball.
+Tag the release with `v` followed by the version in `package.json`. The release
+workflow installs and tests the tarball in clean consumers, then publishes
+that same tarball.
 
 Configure the repository secret `NPM_TOKEN`
 for the publish step. If the workflow needs a fix before publication, confirm
@@ -246,11 +246,9 @@ the version is absent from npm, then run Release from `main` with the existing
 tag as input. This reruns the checks on the tagged source without moving the tag.
 
 Prerelease versions publish to npm `next` and appear as prereleases on GitHub.
-Publish v1 before the first v2 candidate so npm `latest` stays on v1 during
-candidate testing. When v2 becomes stable, retain the last stable v1 under
-`v1-latest`. Subsequent v1 maintenance releases update that tag and leave the
-GitHub latest release on v2. Critical fixes and security updates for v1 continue
-for six months after stable v2 ships.
+Stable v2 releases publish to npm `latest`. Solid 1 maintenance releases update
+`v1-latest` and leave the GitHub latest release on v2. Critical fixes and
+security updates for v1 continue for six months after stable v2 ships.
 
 ## Local verification
 
