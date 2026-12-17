@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
+
+- Use Solid 2.0.5 or later in the 2.x series with the matching `@solidjs/web` runtime. The Clerk adapter requires Clerk SolidJS v5. The router integration requires Solid Router v2. Both integrations remain optional.
+- `createQuery` now suspends on the first pending result and can keep the committed value while new arguments load. Use `createQueryWithStatus` for explicit loading and error states.
+- Pass `{ initialQuery: true }` to `createQueryWithStatus` to request an initial read when the live watch has no cached result. A live result takes precedence over a late reply. See [the migration guide](./MIGRATION.md).
+
+## 1.0.0
+
+The generic Solid 1 package separates the core bindings, Clerk and WorkOS adapters, and route guards. Solid 1 applications can follow the `v1-latest` maintenance tag.
 
 ### Breaking
 

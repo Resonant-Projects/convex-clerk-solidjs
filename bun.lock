@@ -8,7 +8,7 @@
         "@babel/core": "^7.29.19",
         "@babel/preset-typescript": "^7.29.17",
         "@biomejs/biome": "^2.6.10",
-        "@resonant-projects/clerk-solidjs": "5.0.0-next.0",
+        "@resonant-projects/clerk-solidjs": "5.0.0",
         "@solidjs/babel-plugin": "2.0.4",
         "@solidjs/router": "2.0.1",
         "@solidjs/web": "2.0.5",
@@ -21,7 +21,7 @@
         "typescript": "^7.0.2",
       },
       "peerDependencies": {
-        "@resonant-projects/clerk-solidjs": "^5.0.0-next.0",
+        "@resonant-projects/clerk-solidjs": "^5.0.0",
         "@solidjs/router": "^2.0.1",
         "@solidjs/web": "^2.0.5",
         "@workos-inc/authkit-js": "^0.20.2",
@@ -183,7 +183,7 @@
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
-    "@resonant-projects/clerk-solidjs": ["@resonant-projects/clerk-solidjs@5.0.0-next.0", "", { "dependencies": { "@clerk/backend": "^3.39.0", "@clerk/shared": "^4.53.3", "@solid-primitives/jsx-tokenizer": "^3.0.0", "@tanstack/query-core": "^5.108.7", "csstype": "^3.2.4" }, "peerDependencies": { "@solidjs/router": "^2.0.0", "@solidjs/web": "^2.0.5", "solid-js": "^2.0.5" }, "optionalPeers": ["@solidjs/router"] }, "sha512-HhAv95rlbKsQMyMtKkb0ERyihSjYqgRTXuWvmm2YX0U4Gx6CpOh4ly7+wJ9MMqtVBmNWNVHE69ZuK00gr/Y03g=="],
+    "@resonant-projects/clerk-solidjs": ["@resonant-projects/clerk-solidjs@5.0.0", "", { "dependencies": { "@clerk/backend": "^3.39.0", "@clerk/shared": "^4.53.3", "@solid-primitives/jsx-tokenizer": "^3.0.0", "@tanstack/query-core": "^5.108.7", "csstype": "^3.2.4" }, "peerDependencies": { "@solidjs/router": "^2.0.0", "@solidjs/web": "^2.0.5", "solid-js": "^2.0.5" }, "optionalPeers": ["@solidjs/router"] }, "sha512-/wJR2P0OxvJ3ICJmkJPXED+qnig+pMypOwdMMdAVabdvAf4pGPM6YUK3dDBHcusNtERSA4cH1EF590Z5QHFF2g=="],
 
     "@rollup/rollup-android-arm-eabi": ["@rollup/rollup-android-arm-eabi@4.68.0", "", { "os": "android", "cpu": "arm" }, "sha512-Ta2n0ntLfzP0LqwwcXOIh2z0mnHjlxMS+h4Y9lo+w33Quyf9KFKEi9QZ2IKqeEBKr0qxNpXc/DQjz5KVIs8AEA=="],
 
