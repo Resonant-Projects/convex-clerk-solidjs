@@ -91,7 +91,7 @@
   "devDependencies": {
     "@babel/core": "^7.29.20",
     "@babel/preset-typescript": "^7.29.17",
-    "@biomejs/biome": "^2.6.10",
+    "@biomejs/biome": "^2.6.11",
     "@resonant-projects/clerk-solidjs": "5.0.0",
     "@solidjs/babel-plugin": "2.0.4",
     "@solidjs/router": "2.0.1",

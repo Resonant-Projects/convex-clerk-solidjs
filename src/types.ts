@@ -20,22 +20,19 @@ export type SkipToken = 'skip';
  * Any Convex query function reference supported by `ConvexClient`.
  */
 export type AnyQueryReference =
-  | FunctionReference<'query'>
-  | FunctionReference_future<'query'>;
+  FunctionReference<'query'> | FunctionReference_future<'query'>;
 
 /**
  * Any Convex mutation function reference supported by `ConvexClient`.
  */
 export type AnyMutationReference =
-  | FunctionReference<'mutation'>
-  | FunctionReference_future<'mutation'>;
+  FunctionReference<'mutation'> | FunctionReference_future<'mutation'>;
 
 /**
  * Any Convex action function reference supported by `ConvexClient`.
  */
 export type AnyActionReference =
-  | FunctionReference<'action'>
-  | FunctionReference_future<'action'>;
+  FunctionReference<'action'> | FunctionReference_future<'action'>;
 
 /**
  * Argument specification accepted by reactive query hooks.
