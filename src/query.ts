@@ -38,8 +38,7 @@ type QuerySpec<Args> =
   | { kind: 'ready'; args: Args; key: string };
 
 type QueryUpdate<T> =
-  | { kind: 'data'; value: T }
-  | { kind: 'error'; error: Error };
+  { kind: 'data'; value: T } | { kind: 'error'; error: Error };
 
 function createQuerySpec<Query extends AnyQueryReference>(
   rawArgs: QueryArgsInput<Query>[0],

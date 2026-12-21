@@ -9,8 +9,7 @@ export function errorSpecKey(error: Error): string {
 }
 
 export type SerializedKeyResult =
-  | { ok: true; key: string }
-  | { ok: false; error: Error };
+  { ok: true; key: string } | { ok: false; error: Error };
 
 export function serializeConvexKey(
   args: Record<string, unknown>,
