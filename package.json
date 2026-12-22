@@ -64,7 +64,7 @@
     "reactive"
   ],
   "license": "MIT",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Resonant-Projects/convex-clerk-solidjs.git"
@@ -96,13 +96,13 @@
     "@solidjs/babel-plugin": "2.0.4",
     "@solidjs/router": "2.0.1",
     "@solidjs/web": "2.0.5",
-    "@types/bun": "^1.4.5",
+    "@types/bun": "^1.5.0",
     "@workos-inc/authkit-js": "^0.20.5",
     "convex": "^1.51.2",
     "simple-git-hooks": "^2.14.0",
     "solid-js": "2.0.5",
     "tsup": "^9.0.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "overrides": {
     "ws": "^8.23.1"
