@@ -95,7 +95,7 @@
     "@resonant-projects/clerk-solidjs": "5.0.0",
     "@solidjs/babel-plugin": "2.0.4",
     "@solidjs/router": "2.0.1",
-    "@solidjs/web": "2.0.5",
+    "@solidjs/web": "2.0.6",
     "@types/bun": "^1.4.5",
     "@workos-inc/authkit-js": "^0.20.5",
     "convex": "^1.51.2",
