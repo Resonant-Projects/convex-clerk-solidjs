@@ -100,7 +100,7 @@
     "@workos-inc/authkit-js": "^0.20.5",
     "convex": "^1.51.2",
     "simple-git-hooks": "^2.14.0",
-    "solid-js": "2.0.5",
+    "solid-js": "2.0.6",
     "tsup": "^9.0.0",
     "typescript": "^7.0.2"
   },
