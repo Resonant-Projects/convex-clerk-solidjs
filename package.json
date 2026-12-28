@@ -93,7 +93,7 @@
     "@babel/preset-typescript": "^7.29.17",
     "@biomejs/biome": "^2.6.11",
     "@resonant-projects/clerk-solidjs": "5.0.0",
-    "@solidjs/babel-plugin": "2.0.4",
+    "@solidjs/babel-plugin": "2.0.5",
     "@solidjs/router": "2.0.1",
     "@solidjs/web": "2.0.5",
     "@types/bun": "^1.4.5",
