@@ -4,6 +4,7 @@
   "timezone": "America/New_York",
   "minimumReleaseAge": "3 days",
   "internalChecksFilter": "strict",
+  "automerge": false,
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
     "automerge": false,
@@ -22,19 +23,6 @@
       "matchDatasources": ["npm"],
       "matchDepTypes": ["devDependencies"],
       "rangeStrategy": "bump"
-    },
-    {
-      "description": "Patch updates of stable (>=1.0.0) npm devDependencies: automerge only after the required Check status passes.",
-      "matchDatasources": ["npm"],
-      "matchDepTypes": ["devDependencies"],
-      "matchUpdateTypes": ["patch"],
-      "matchCurrentVersion": ">=1.0.0",
-      "minimumReleaseAge": "3 days",
-      "internalChecksFilter": "strict",
-      "automerge": true,
-      "automergeType": "pr",
-      "platformAutomerge": true,
-      "ignoreTests": false
     },
     {
       "description": "Minor updates: one weekly PR for manual review.",
